@@ -96,11 +96,16 @@ function songBody(id) {
   return '<div class="sbody" role="group">' + (s.slices.map(sl => sliceRow(id, sl)).join('') || '<div class="note">没有切片</div>') +
     (s.other_files.length ? `<div class="note" title="同目录下不是切片的文件，没有列为切片">${ICON.file}${s.other_files.map(esc).join('、')}</div>` : '') + '</div>';
 }
+// hex IDs (UUIDs): monospace, first group emphasised so neighbouring rows are easy to tell apart
+function sidHtml(id) {
+  const m = id.match(/^([0-9a-f]{6,})((?:-[0-9a-f]+)*)$/i);
+  return m ? `<span class="sid hex"><b>${esc(m[1])}</b>${esc(m[2])}</span>` : `<span class="sid">${esc(id)}</span>`;
+}
 function songHtml(id) {
   const open = S.open.has(id);
   const s = S.songCache[id], cur = S.cur && S.cur.song === id;
   const n = s ? `<span class="n">${s.slices.length}</span>` : '';
-  return `<div class="song${open ? ' open' : ''}${cur ? ' cur' : ''}" data-id="${esc(id)}"><div class="sname" role="treeitem" aria-expanded="${open}" data-song="${esc(id)}" title="${esc(id)}">${ICON.chev}<span class="sid">${esc(id)}</span>${n}</div>${open ? songBody(id) : ''}</div>`;
+  return `<div class="song${open ? ' open' : ''}${cur ? ' cur' : ''}" data-id="${esc(id)}"><div class="sname" role="treeitem" aria-expanded="${open}" data-song="${esc(id)}" title="${esc(id)}">${ICON.chev}${sidHtml(id)}${n}</div>${open ? songBody(id) : ''}</div>`;
 }
 function renderSongs() {
   const { ids, total, matched, q } = S.page;

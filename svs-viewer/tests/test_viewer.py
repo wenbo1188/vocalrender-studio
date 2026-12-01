@@ -89,6 +89,13 @@ class ViewerTest(unittest.TestCase):
         self.assertIsNone(self.j("/api/step?song=song_0003&stem=3_vocal&d=1")["to"])
         self.assertEqual(self.j("/api/step?song=&stem=&d=1")["to"], {"song": "song_0001", "stem": "0_vocal"})
 
+    def test_uuid_song_order(self):
+        ids = ["0a2baa1e-2c60-472d-84e6-a68fa49c0646", "0a002bc9-f1ea-40ec-a2be-c26d4068f73b",
+               "00a27a5c-c960-4331-b77e-90a950062973", "song_10", "song_2"]
+        self.assertEqual(sorted(ids, key=server.song_key),
+                         ["00a27a5c-c960-4331-b77e-90a950062973", "0a002bc9-f1ea-40ec-a2be-c26d4068f73b",
+                          "0a2baa1e-2c60-472d-84e6-a68fa49c0646", "song_2", "song_10"])
+
     # ---- matching annotations.json
     def test_match_by_song_and_stem(self):
         a = self.j("/api/slice?song=song_0001&stem=0_vocal")

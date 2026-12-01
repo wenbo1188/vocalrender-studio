@@ -132,6 +132,14 @@ def natural_key(s):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
 
 
+_HEXID = re.compile(r"[0-9a-fA-F]{6,}(?:-[0-9a-fA-F]+)*")
+
+
+def song_key(s):
+    """Hex IDs such as UUIDs sort as plain text (natural order would split them at every digit run)."""
+    return (0, s.lower()) if _HEXID.fullmatch(s) else (1, natural_key(s))
+
+
 def errstr(e):
     return f"{type(e).__name__}: {e.strerror if isinstance(e, OSError) and e.strerror else e}"
 
@@ -418,7 +426,7 @@ class Dataset:
                                 ids.append(e.name)
                         except OSError:
                             pass
-                ids.sort(key=natural_key)
+                ids.sort(key=song_key)
                 self._ids = ids
                 if force:
                     self._slices.clear()
@@ -474,8 +482,10 @@ class Dataset:
                 return {"song": song, "stem": stems[j]}
         if song in ids:
             i = ids.index(song)
+        elif not song:  # no current song: first / last slice of the batch
+            i = -1 if d > 0 else len(ids)
         else:  # unknown / empty song: start from where it would sort
-            i = bisect.bisect_left([natural_key(x) for x in ids], natural_key(song)) - (1 if d > 0 else 0)
+            i = bisect.bisect_left([song_key(x) for x in ids], song_key(song)) - (1 if d > 0 else 0)
         for _ in range(len(ids)):
             i += d
             if not 0 <= i < len(ids):
