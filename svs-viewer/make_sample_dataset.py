@@ -15,9 +15,11 @@ Edge cases deliberately included (see SAMPLE_NOTES in the generated README.txt):
   * a phrase-final note whose audio keeps going after the annotation moved on to SP,
     and audio that is longer than the annotated total
   * layer totals that differ slightly (word_dur vs ph_dur vs pitch_dur)
-  * the same slice name (0_vocal) in two songs
-  * a slice without TextGrid, a slice missing from annotations.json,
-    an annotations.json entry that differs from the slice JSON
+  * the same slice name (0_vocal, 2_vocal) in several songs; item_name is just the slice name,
+    so it repeats across songs (song_0001/2_vocal is not in annotations.json, song_0003/2_vocal is)
+  * a slice without TextGrid, a slice missing from annotations.json, two annotations.json entries
+    with the same wav_fn, an annotations.json entry that differs from the slice JSON
+  * a song-level metadata.json in every song folder (not a slice), and a slice JSON without audio
   * TextGrid in long format (UTF-8) and short format (UTF-16), tier names other than "texts"
 """
 import argparse
@@ -149,7 +151,7 @@ def synth(events, total, seed):
 
 
 # ---------------------------------------------------------------- slices
-def build(words, bpm, seed, *, sung_extend=None, audio_tail=0.0, pitch_dur_skew=0.0):
+def build(words, bpm, seed, *, sung_extend=None, audio_tail=0.0, pitch_dur_skew=0.0, no_audio=False):
     """words: list of (word, [(midi, note_label), ...]).  Returns (json_dict, events, total_audio)."""
     rnd = random.Random(seed)
     spb = 60.0 / bpm
@@ -234,6 +236,14 @@ SLICES = [
         ("来", [(60, "<NOTE_8>")]), ("吧", [(62, "<NOTE_8>"), (64, "<NOTE_8>")]),
         ("SP", [(0, "<NOTE_8>")]),
     ], dict()),
+    ("song_0003", "2_vocal", 90, [
+        ("SP", [(0, "<NOTE_8>")]),
+        ("听", [(67, "<NOTE_4>")]), ("雪", [(64, "<NOTE_8>"), (62, "<NOTE_8>")]),
+        ("SP", [(0, "<NOTE_8>")]),
+    ], dict()),
+    ("song_0003", "3_vocal", 90, [  # JSON only: its audio and TextGrid are missing
+        ("SP", [(0, "<NOTE_8>")]), ("来", [(62, "<NOTE_4>")]), ("SP", [(0, "<NOTE_8>")]),
+    ], dict(no_audio=True)),
 ]
 
 
@@ -279,10 +289,15 @@ def main():
     for n, (song, stem, bpm, words, opts) in enumerate(SLICES):
         d = os.path.join(out, song)
         os.makedirs(d, exist_ok=True)
+        no_audio = opts.get("no_audio", False)
         data, events, total = build(words, bpm, seed=n, **opts)
-        item = {"item_name": f"{song}#{stem}", **data}
+        item = {"item_name": stem, **data}  # like the real data: the slice name only, repeats across songs
         with open(os.path.join(d, stem + ".json"), "w", encoding="utf-8") as f:
             json.dump(item, f, ensure_ascii=False, indent=1)
+        with open(os.path.join(d, "metadata.json"), "w", encoding="utf-8") as f:  # song-level, not a slice
+            json.dump({"song_id": song, "bpm": bpm, "singer": "anon"}, f, ensure_ascii=False)
+        if no_audio:
+            continue
         write_flac(os.path.join(d, stem + ".flac"), synth(events, total, seed=n))
         if not (song == "song_0002" and stem == "1_vocal"):  # this one has no TextGrid
             pitch_lab = [str(p) for p in data["pitch"]]
@@ -303,6 +318,8 @@ def main():
                 entry["pitch"] = list(entry["pitch"])
                 entry["pitch"][4] += 1
             summary.append(entry)
+            if song == "song_0002" and stem == "1_vocal":  # two entries with the same wav_fn
+                summary.append(dict(entry, pitch=[p + 12 if p else 0 for p in entry["pitch"]]))
     with open(os.path.join(out, "annotations.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=1)
     with open(os.path.join(out, "README.txt"), "w", encoding="utf-8") as f:

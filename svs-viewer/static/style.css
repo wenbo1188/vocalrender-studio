@@ -79,7 +79,9 @@ body.noside #side { display: none; }
 .slice {
   display: flex; align-items: center; gap: 6px; padding: 3px 12px 3px 30px; cursor: pointer; color: var(--fg-2);
 }
-.slice:hover { background: var(--accent-weak); }
+.slice[data-stem]:hover { background: var(--accent-weak); }
+.slice.muted { cursor: default; }
+.song .other { padding: 2px 12px 4px 30px; }
 .slice.on { background: var(--accent); color: #fff; }
 .slice .flags { margin-left: auto; display: flex; gap: 3px; }
 .flag { font-size: 10px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--line-2); color: var(--fg-3); }

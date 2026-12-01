@@ -29,18 +29,34 @@ async function init() {
   try {
     const c = await api('/api/config');
     $('#rootInfo').textContent = 'DATASET_ROOT = ' + c.dataset_root;
-    $('#rootInfo').title = `DATASET_ROOT = ${c.dataset_root}\nPROJECT_ROOT = ${c.project_root}` +
-      (c.summary ? `\nannotations.json: ${c.summary.items} 条${c.summary.error ? '（读取失败：' + c.summary.error + '）' : ''}` : '\n没有 annotations.json');
+    $('#rootInfo').title = `DATASET_ROOT = ${c.dataset_root}\nPROJECT_ROOT = ${c.project_root}`;
   } catch (e) { $('#rootInfo').textContent = '无法连接服务：' + e.message; }
   await loadSongs();
   window.addEventListener('hashchange', fromHash);
   fromHash();
 }
 
-async function loadSongs(refresh) {
-  const j = await api('/api/songs' + (refresh ? '?refresh=1' : ''));
-  S.songs = j.songs;
-  renderSongs();
+/* ---- song list: one page of song IDs at a time; a song's slices are fetched when it is opened */
+const PAGE = 200;
+S.page = { ids: [], total: 0, matched: 0, q: '' };
+S.songCache = {};      // id -> {id, slices, other_files}
+S.songLoading = {};
+async function loadSongs(refresh, append) {
+  const q = $('#search').value.trim();
+  const off = append ? S.page.ids.length : 0;
+  const j = await api(`/api/songs?offset=${off}&limit=${PAGE}&q=${encodeURIComponent(q)}${refresh ? '&refresh=1' : ''}`);
+  if (refresh) S.songCache = {};
+  S.page = { ids: append ? S.page.ids.concat(j.songs) : j.songs, total: j.total, matched: j.matched, q };
+  renderSongs(); markCurrent();
+}
+function loadSong(id, force) {
+  if (!force && S.songCache[id]) return Promise.resolve(S.songCache[id]);
+  if (!force && S.songLoading[id]) return S.songLoading[id];
+  const p = api(`/api/song?id=${encodeURIComponent(id)}`)
+    .catch(e => ({ id, slices: [], other_files: [], error: e.message }))
+    .then(j => { S.songCache[id] = j; delete S.songLoading[id]; return j; });
+  S.songLoading[id] = p;
+  return p;
 }
 
 function fromHash() {
@@ -48,39 +64,55 @@ function fromHash() {
   if (m) {
     const song = decodeURIComponent(m[1]), stem = decodeURIComponent(m[2]);
     if (!S.cur || S.cur.song !== song || S.cur.stem !== stem) openSlice(song, stem);
-  } else if (!S.cur && S.songs.length && S.songs[0].slices.length) {
-    go(S.songs[0].id, S.songs[0].slices[0].stem);
+  } else if (!S.cur && S.page.ids.length) {
+    api('/api/step?song=&stem=&d=1').then(j => { if (j.to) go(j.to.song, j.to.stem); });
   }
 }
 const go = (song, stem) => { location.hash = '#/' + encodeURIComponent(song) + '/' + encodeURIComponent(stem); };
 
-function renderSongs() {
-  const q = $('#search').value.trim().toLowerCase();
-  let nSl = 0, html = '';
-  for (const s of S.songs) {
-    const songHit = !q || s.id.toLowerCase().includes(q);
-    const sls = songHit ? s.slices : s.slices.filter(x => x.stem.toLowerCase().includes(q));
-    if (!sls.length) continue;
-    nSl += sls.length;
-    const open = S.open.has(s.id) || (q && !songHit) || (S.cur && S.cur.song === s.id);
-    html += `<div class="song"><div class="sname" data-song="${esc(s.id)}"><span class="caret">${open ? '▾' : '▸'}</span>${esc(s.id)}<span class="n">${s.slices.length}</span></div>`;
-    if (open) for (const sl of sls) {
-      const on = S.cur && S.cur.song === s.id && S.cur.stem === sl.stem;
-      const fl = [!sl.audio && '无音频', !sl.json && '无JSON', !sl.textgrid && '无TG', !sl.in_summary && '不在汇总'].filter(Boolean);
-      html += `<div class="slice${on ? ' on' : ''}" data-song="${esc(s.id)}" data-stem="${esc(sl.stem)}">${esc(sl.stem)}<span class="flags">${fl.map(f => `<span class="flag">${f}</span>`).join('')}</span></div>`;
-    }
-    html += '</div>';
-  }
-  $('#songList').innerHTML = html || '<div class="muted small" style="padding:12px">没有匹配的切片</div>';
-  $('#songStats').textContent = `${S.songs.length} 首歌 · ${S.songs.reduce((a, s) => a + s.slices.length, 0)} 条切片` + (q ? ` · 匹配 ${nSl}` : '');
+const SUM_FLAG = {
+  missing: ['不在汇总', 'annotations.json 里确认没有 wav_fn 指向这条切片'],
+  ambiguous: ['汇总重复', 'annotations.json 里有多条 wav_fn 指向这条切片'],
+};
+function sliceRow(id, sl) {
+  const on = S.cur && S.cur.song === id && S.cur.stem === sl.stem;
+  const fl = [!sl.audio && ['无音频'], !sl.json && ['无JSON'], !sl.textgrid && ['无TG'], SUM_FLAG[sl.summary]].filter(Boolean);
+  return `<div class="slice${on ? ' on' : ''}" data-song="${esc(id)}" data-stem="${esc(sl.stem)}">${esc(sl.stem)}<span class="flags">${fl.map(([f, t]) => `<span class="flag"${t ? ` title="${esc(t)}"` : ''}>${f}</span>`).join('')}</span></div>`;
 }
-
-function allSlices() { return S.songs.flatMap(s => s.slices.map(x => ({ song: s.id, stem: x.stem }))); }
-function stepSlice(d) {
-  const a = allSlices(); if (!a.length) return;
-  const i = S.cur ? a.findIndex(x => x.song === S.cur.song && x.stem === S.cur.stem) : -1;
-  const n = a[Math.max(0, Math.min(a.length - 1, i + d))];
-  if (n) go(n.song, n.stem);
+function songBody(id) {
+  const s = S.songCache[id];
+  if (!s) { loadSong(id).then(() => { rerenderSong(id); markCurrent(); }); return '<div class="slice muted">加载中…</div>'; }
+  if (s.error) return `<div class="slice muted">读取失败：${esc(s.error)}</div>`;
+  return (s.slices.map(sl => sliceRow(id, sl)).join('') || '<div class="slice muted">没有切片</div>') +
+    (s.other_files.length ? `<div class="other muted small" title="同目录下不是切片的文件，没有列为切片">另有 ${s.other_files.map(esc).join('、')}</div>` : '');
+}
+function songHtml(id) {
+  const open = S.open.has(id);
+  const n = S.songCache[id] ? S.songCache[id].slices.length : '';
+  return `<div class="song" data-id="${esc(id)}"><div class="sname" data-song="${esc(id)}"><span class="caret">${open ? '▾' : '▸'}</span>${esc(id)}<span class="n">${n}</span></div>${open ? songBody(id) : ''}</div>`;
+}
+function renderSongs() {
+  const { ids, total, matched, q } = S.page;
+  let html = ids.map(songHtml).join('');
+  if (ids.length < matched) html += `<div style="padding:8px 12px"><button class="btn" id="btnMore">再加载 ${Math.min(PAGE, matched - ids.length)} 首（已显示 ${ids.length} / ${matched}）</button></div>`;
+  $('#songList').innerHTML = html || '<div class="muted small" style="padding:12px">没有匹配的歌曲</div>';
+  $('#songStats').textContent = `${total} 个歌曲目录` + (q ? ` · 匹配 ${matched}` : '');
+  $('#btnMore')?.addEventListener('click', () => loadSongs(false, true));
+}
+function rerenderSong(id) {
+  const el = document.querySelector(`.song[data-id="${CSS.escape(id)}"]`);
+  if (el) el.outerHTML = songHtml(id);
+}
+function markCurrent() {
+  $$('.slice.on').forEach(e => e.classList.remove('on'));
+  if (!S.cur) return;
+  const el = document.querySelector(`.slice[data-song="${CSS.escape(S.cur.song)}"][data-stem="${CSS.escape(S.cur.stem)}"]`);
+  if (el) { el.classList.add('on'); el.scrollIntoView({ block: 'nearest' }); }
+}
+async function stepSlice(d) {
+  if (!S.cur) return;
+  const j = await api(`/api/step?song=${encodeURIComponent(S.cur.song)}&stem=${encodeURIComponent(S.cur.stem)}&d=${d}`);
+  if (j.to) go(j.to.song, j.to.stem);
 }
 
 let loadSeq = 0;
@@ -88,7 +120,8 @@ async function openSlice(song, stem) {
   const seq = ++loadSeq;
   P.stop(); P.unload();
   S.cur = { song, stem }; S.sel = null; S.f0 = null; S.info = null;
-  S.open.add(song); renderSongs();
+  if (!S.open.has(song)) { S.open.add(song); rerenderSong(song); }
+  markCurrent();
   $('#empty').hidden = true; $('#viewer').hidden = false;
   $('#sliceTitle').textContent = `${song} / ${stem}`;
   $('#notices').innerHTML = '<div class="notice info">读取中…</div>';
@@ -97,10 +130,9 @@ async function openSlice(song, stem) {
   catch (e) { if (seq === loadSeq) $('#notices').innerHTML = `<div class="notice err">读取失败：${esc(e.message)}</div>`; return; }
   if (seq !== loadSeq) return;
   S.info = info;
-  S.src = info.json ? 'json' : (info.summary ? 'summary' : 'json');
-  $('#srcWrap').hidden = !(info.json && info.summary);
-  $('#srcSel').value = S.src;
+  setSummary(info.summary);
   build(); fit(); renderAll();
+  if (info.summary.pending) pollSummary(seq);
   if (info.files.audio) {
     try { await P.load('/data/' + info.files.audio.split('/').map(encodeURIComponent).join('/')); }
     catch (e) { if (seq === loadSeq) addNotice('err', '音频加载失败：' + e.message); return; }
@@ -108,7 +140,33 @@ async function openSlice(song, stem) {
     build(); renderAll();
     if ($('#chkF0').checked) computeF0();
   }
-  document.querySelector('.slice.on')?.scrollIntoView({ block: 'nearest' });
+}
+// summary status: matched / missing / ambiguous / unverifiable. Only "matched" offers the entry as a source;
+// otherwise the slice's own JSON is used.
+function setSummary(sm) {
+  const info = S.info;
+  info.summary = sm;
+  const entry = sm.state === 'matched' ? sm.entry : null;
+  if (S.src !== 'summary' || !entry) S.src = 'json';
+  if (!info.json && entry) S.src = 'summary';
+  $('#srcWrap').hidden = !(info.json && entry);
+  $('#srcSel').value = S.src;
+}
+async function pollSummary(seq) {
+  while (seq === loadSeq) {
+    await new Promise(r => setTimeout(r, 1500));
+    if (seq !== loadSeq) return;
+    let j;
+    try { j = await api(`/api/slice?song=${encodeURIComponent(S.cur.song)}&stem=${encodeURIComponent(S.cur.stem)}&only=summary`); } catch { continue; }
+    if (seq !== loadSeq) return;
+    const wasSrc = S.src;
+    setSummary(j.summary);
+    if (S.src !== wasSrc) { build(); renderAll(); } else renderHead();
+    if (!j.summary.pending) {
+      for (const id of Object.keys(S.songCache)) loadSong(id, true).then(() => { if (S.open.has(id)) { rerenderSong(id); markCurrent(); } });
+      return;
+    }
+  }
 }
 function addNotice(cls, html) { $('#notices').insertAdjacentHTML('beforeend', `<div class="notice ${cls}">${html}</div>`); }
 
@@ -117,7 +175,7 @@ function num(v) { const n = Number(v); return Number.isFinite(n) ? n : NaN; }
 function arr(o, k) { return Array.isArray(o?.[k]) ? o[k] : null; }
 
 function build() {
-  const info = S.info, d = S.src === 'summary' ? info.summary : info.json;
+  const info = S.info, d = S.src === 'summary' ? info.summary.entry : info.json;
   const L = { word: [], ph: [], pitch: [], note: [], tg: [], warn: [], sums: {} };
   if (d && typeof d === 'object') {
     const W = arr(d, 'word') || [], WD = arr(d, 'word_dur') || [];
@@ -181,8 +239,8 @@ function renderHead() {
   const info = S.info, L = S.L, f = info.files;
   $('#sliceFiles').innerHTML = [['音频', f.audio], ['JSON', f.json], ['TextGrid', f.textgrid]]
     .map(([k, v]) => `<span class="chip${v ? '' : ' miss'}" title="${esc(v || '没有这个文件')}">${k}${v ? ' · ' + esc(v.split('.').pop()) : ' 缺失'}</span>`).join('') +
-    (info.summary ? `<span class="chip" title="按 ${esc(info.summary_match)} 匹配">annotations.json ✓</span>` : '<span class="chip miss">不在 annotations.json</span>');
-  const d = S.src === 'summary' ? info.summary : info.json;
+    summaryChip(info.summary);
+  const d = S.src === 'summary' ? info.summary.entry : info.json;
   const ad = P.duration;
   const delta = v => (ad && Number.isFinite(v) ? ` <span class="d">(${v - ad >= 0 ? '+' : '−'}${Math.abs(v - ad).toFixed(3)})</span>` : '');
   const parts = [`item_name <b>${esc(d?.item_name ?? '—')}</b>`, `音频 <b>${ad ? fmt(ad) + ' s' : '—'}</b>${P.sr ? ` <span class="d">${P.sr} Hz</span>` : ''}`];
@@ -196,16 +254,22 @@ function renderHead() {
   let n = '';
   if (info.json_error) n += `<div class="notice err">切片 JSON 读取失败：${esc(info.json_error)}</div>`;
   if (info.textgrid_error) n += `<div class="notice err">TextGrid 解析失败：${esc(info.textgrid_error)}</div>`;
-  if (info.summary_error) n += `<div class="notice err">annotations.json 读取失败：${esc(info.summary_error)}</div>`;
+  const sm = info.summary;
+  if (sm.state !== 'matched') n += `<div class="notice ${sm.state === 'missing' ? 'info' : ''}">${esc(SUM_TEXT[sm.state])}：${esc(sm.reason)}。${info.json ? '下面显示切片自己的 JSON。' : ''}</div>`;
   if (!d) n += `<div class="notice">这条切片没有可显示的标注 JSON。</div>`;
-  if (info.json && info.summary) {
+  if (info.json && sm.state === 'matched') {
     const keys = ['word', 'word_dur', 'ph', 'ph_dur', 'ph2word', 'pitch', 'pitch_dur', 'pitch2word', 'note'];
-    const diff = keys.filter(k => JSON.stringify(info.json[k]) !== JSON.stringify(info.summary[k]));
+    const diff = keys.filter(k => JSON.stringify(info.json[k]) !== JSON.stringify(sm.entry[k]));
     if (diff.length) n += `<div class="notice">annotations.json 中这条的 ${diff.map(k => `<code>${k}</code>`).join('、')} 与切片 JSON 不同；可在右上角切换标注来源。当前显示：${S.src === 'json' ? '切片 JSON' : 'annotations.json'}。</div>`;
   }
   for (const w of L.warn) n += `<div class="notice">${esc(w)}</div>`;
   if (!info.files.audio) n += '<div class="notice">没有找到同名音频文件。</div>';
   $('#notices').innerHTML = n;
+}
+
+const SUM_TEXT = { matched: 'annotations.json 已匹配', missing: '不在 annotations.json', ambiguous: 'annotations.json 无法匹配', unverifiable: 'annotations.json 无法核验' };
+function summaryChip(sm) {
+  return `<span class="chip${sm.state === 'matched' ? '' : ' miss'}" title="${esc(sm.reason)}">${SUM_TEXT[sm.state]}${sm.state === 'matched' ? ' ✓' : ''}</span>`;
 }
 
 function pitchRange() {
@@ -625,16 +689,16 @@ document.addEventListener('mousemove', e => {
   tip.style.top = (e.clientY + 18 + h > innerHeight ? e.clientY - h - 10 : e.clientY + 18) + 'px';
 });
 document.addEventListener('click', e => {
-  const sl = e.target.closest('.slice');
+  const sl = e.target.closest('.slice[data-stem]');
   if (sl) { if (innerWidth < 900) document.body.classList.add('noside'); return go(sl.dataset.song, sl.dataset.stem); }
   const sn = e.target.closest('.sname');
-  if (sn) { const id = sn.dataset.song; S.open.has(id) ? S.open.delete(id) : S.open.add(id); if (S.cur?.song === id && !S.open.has(id)) S.open.delete(id); renderSongs(); return; }
+  if (sn) { const id = sn.dataset.song; S.open.has(id) ? S.open.delete(id) : S.open.add(id); rerenderSong(id); markCurrent(); return; }
   const it = e.target.closest('[data-l][data-i]');
   if (it && S.L) { select(it.dataset.l, +it.dataset.i, !e.shiftKey); return; }
   const trk = e.target.closest('.lane.ruler .trk, .lane.wave .trk');
   if (trk) { const r = trk.getBoundingClientRect(); P.seek((e.clientX - r.left) / S.pps); placePlayhead(); }
 });
-$('#search').addEventListener('input', renderSongs);
+let searchT; $('#search').addEventListener('input', () => { clearTimeout(searchT); searchT = setTimeout(() => loadSongs(), 250); });
 $('#btnRescan').onclick = () => loadSongs(true);
 $('#btnSide').onclick = () => { document.body.classList.toggle('noside'); setTimeout(drawWave); };
 $('#btnPrevSlice').onclick = () => stepSlice(-1);
