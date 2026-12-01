@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SVS 标注查看器</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <button class="btn icon" id="btnSide" title="显示 / 隐藏切片列表">☰</button>
+  <h1>SVS 标注查看器</h1>
+  <span class="root" id="rootInfo"></span>
+  <span class="spacer"></span>
+  <button class="btn" id="btnPrevSlice" title="上一条切片（[）">‹ 上一条</button>
+  <button class="btn" id="btnNextSlice" title="下一条切片（]）">下一条 ›</button>
+  <button class="btn icon" id="btnHelp" title="快捷键（?）">?</button>
+</header>
+
+<div class="body">
+  <aside id="side">
+    <div class="sidehead">
+      <input id="search" type="search" placeholder="筛选歌曲 ID / 切片名" autocomplete="off">
+      <button class="btn icon" id="btnRescan" title="重新扫描数据目录">⟳</button>
+    </div>
+    <div id="songStats" class="muted small"></div>
+    <div id="songList" role="tree"></div>
+  </aside>
+
+  <main id="main">
+    <div id="empty" class="empty">从左侧选择一条切片。</div>
+    <div id="viewer" hidden>
+      <section class="slicehead">
+        <div class="titlerow">
+          <h2 id="sliceTitle"></h2>
+          <span id="sliceFiles" class="chips"></span>
+          <span class="spacer"></span>
+          <label class="srcsel" id="srcWrap" hidden>标注来源
+            <select id="srcSel">
+              <option value="json">切片 JSON</option>
+              <option value="summary">annotations.json 条目</option>
+            </select>
+          </label>
+        </div>
+        <div id="durRow" class="durrow"></div>
+        <div id="notices"></div>
+      </section>
+
+      <section class="transport">
+        <button class="btn primary" id="btnPlay" title="播放 / 暂停（空格）">▶ 播放</button>
+        <button class="btn" id="btnPlaySel" title="重播选中项（Enter）" disabled>⟲ 选中段</button>
+        <label class="tog" title="循环播放选中项（L）"><input type="checkbox" id="chkLoop"> 循环</label>
+        <span class="time"><span id="tCur">0.000</span> / <span id="tDur">0.000</span> s</span>
+        <label>速度
+          <select id="rateSel" title="慢放时音高不变；1× 时按采样精确起止">
+            <option value="1">1×</option><option value="0.75">0.75×</option><option value="0.5">0.5×</option><option value="0.25">0.25×</option>
+          </select>
+        </label>
+        <span class="spacer"></span>
+        <label class="tog" title="在音符层叠加从音频估计的 F0 曲线（浏览器端 YIN，仅供参考）"><input type="checkbox" id="chkF0" checked> F0 曲线</label>
+        <label class="tog" title="播放时视图跟随播放头"><input type="checkbox" id="chkFollow" checked> 跟随</label>
+        <span class="zoom">
+          <button class="btn icon" id="btnZoomOut" title="缩小（-）">−</button>
+          <button class="btn" id="btnFit" title="整条适配窗口（0）">适配</button>
+          <button class="btn icon" id="btnZoomIn" title="放大（+）">＋</button>
+        </span>
+      </section>
+
+      <section class="timeline" id="scroller" tabindex="0">
+        <div id="content"></div>
+      </section>
+
+      <section class="lower">
+        <div class="inspector" id="inspector"></div>
+        <div class="tablewrap" id="tableWrap"></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div id="tip" role="tooltip" hidden></div>
+
+<div id="help" class="modal" hidden>
+  <div class="card">
+    <h3>使用说明</h3>
+    <p>波形、各标注层和播放头共用同一条切片时间轴（从 0 秒起累加 <code>word_dur</code> / <code>ph_dur</code> / <code>pitch_dur</code>；TextGrid 用文件里的 xmin、xmax）。
+      音素和音符的颜色、音符上的“→字”都来自 <code>ph2word</code> / <code>pitch2word</code>，不是按时间推断的。超出某一层合计时长的部分画成斜纹。</p>
+    <table class="keys">
+      <tr><td>单击字 / 音素 / 音符 / TextGrid 区间</td><td>选中并只播放这一段</td></tr>
+      <tr><td>Shift + 单击</td><td>只选中，不播放</td></tr>
+      <tr><td>单击标尺或波形</td><td>把播放头移到那里（播放中则从那里继续）</td></tr>
+      <tr><td>空格</td><td>从播放头播放 / 暂停</td></tr>
+      <tr><td>Enter</td><td>重播选中项</td></tr>
+      <tr><td>← / →</td><td>同一层的上一个 / 下一个，并播放</td></tr>
+      <tr><td>↑ / ↓</td><td>切到上一层 / 下一层同位置的项</td></tr>
+      <tr><td>L</td><td>循环选中项</td></tr>
+      <tr><td>+ / − / 0，Ctrl + 滚轮</td><td>放大 / 缩小 / 适配</td></tr>
+      <tr><td>[ / ]</td><td>上一条 / 下一条切片</td></tr>
+      <tr><td>Esc</td><td>取消选中</td></tr>
+    </table>
+    <p class="muted small">速度 1× 用解码后的音频按采样精确起止；慢放用浏览器的变速不变调播放，起止误差约一帧。F0 曲线是浏览器从音频估计的，只用于对照，不是标注。</p>
+    <div class="right"><button class="btn primary" id="btnHelpClose">知道了</button></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
