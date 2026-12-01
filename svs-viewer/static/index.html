@@ -48,11 +48,18 @@
 
       <section class="transport">
         <button class="btn primary" id="btnPlay" title="播放 / 暂停（空格）">▶ 播放</button>
-        <button class="btn" id="btnPlaySel" title="重播选中项（Enter）" disabled>⟲ 选中段</button>
-        <label class="tog" title="循环播放选中项（L）"><input type="checkbox" id="chkLoop"> 循环</label>
+        <button class="btn" id="btnPlaySel" title="重播选区（Enter）" disabled>⟲ 选区</button>
+        <label class="tog" title="循环播放选区（L）"><input type="checkbox" id="chkLoop"> 循环</label>
+        <span class="seg" id="modeSeg" role="group" aria-label="听法">
+          <button class="on" data-mode="vocal" title="只听人声（V）">人声</button>
+          <button data-mode="tone" title="只听标注音高：按 pitch / pitch_dur 合成的参考音（N）">标注音高</button>
+          <button data-mode="both" title="人声和标注音高同时播放，共用时间轴（B）">人声＋标注</button>
+        </span>
+        <label title="标注音高的音量"><span class="muted small">标注音量</span><input type="range" id="toneVol" min="0" max="100" value="50"></label>
         <span class="time"><span id="tCur">0.000</span> / <span id="tDur">0.000</span> s</span>
+        <span class="muted small" id="selInfo"></span>
         <label>速度
-          <select id="rateSel" title="慢放时音高不变；1× 时按采样精确起止">
+          <select id="rateSel" title="慢放时音高不变（人声做变速不变调，标注音按慢速合成），起止仍按采样精确">
             <option value="1">1×</option><option value="0.75">0.75×</option><option value="0.5">0.5×</option><option value="0.25">0.25×</option>
           </select>
         </label>
@@ -87,8 +94,11 @@
       音素和音符的颜色、音符上的“→字”都来自 <code>ph2word</code> / <code>pitch2word</code>，不是按时间推断的。超出某一层合计时长的部分画成斜纹。</p>
     <table class="keys">
       <tr><td>单击字 / 音素 / 音符 / TextGrid 区间</td><td>选中并只播放这一段</td></tr>
-      <tr><td>Shift + 单击</td><td>只选中，不播放</td></tr>
+      <tr><td>Shift + 单击</td><td>把选区扩展到这一项（同一层连选，跨层按时间段）</td></tr>
+      <tr><td>Alt + 单击</td><td>只选中，不播放</td></tr>
       <tr><td>单击标尺或波形</td><td>把播放头移到那里（播放中则从那里继续）</td></tr>
+      <tr><td>在标尺或波形上拖动</td><td>选一个时间段并播放</td></tr>
+      <tr><td>V / N / B</td><td>听法：人声 / 标注音高 / 人声＋标注。播放和循环中直接切换，位置和选区不变；停着时按下会播放选区</td></tr>
       <tr><td>空格</td><td>从播放头播放 / 暂停</td></tr>
       <tr><td>Enter</td><td>重播选中项</td></tr>
       <tr><td>← / →</td><td>同一层的上一个 / 下一个，并播放</td></tr>
@@ -98,7 +108,7 @@
       <tr><td>[ / ]</td><td>上一条 / 下一条切片</td></tr>
       <tr><td>Esc</td><td>取消选中</td></tr>
     </table>
-    <p class="muted small">速度 1× 用解码后的音频按采样精确起止；慢放用浏览器的变速不变调播放，起止误差约一帧。F0 曲线是浏览器从音频估计的，只用于对照，不是标注。</p>
+    <p class="muted small">“标注音高”按最终 JSON 的 <code>pitch</code> / <code>pitch_dur</code> 合成：MIDI 69 = A4 = 440 Hz，0 为休止，音色平稳无颤音、起音柔和，相邻音符各自起音，便于听出换音时刻。人声和标注音是同一时钟上的两条轨，任何速度下都按采样精确对齐；慢放时人声做变速不变调，标注音直接按慢速合成，音高都不变。F0 曲线是浏览器从音频估计的，只作视觉参考，不参与试听。</p>
     <div class="right"><button class="btn primary" id="btnHelpClose">知道了</button></div>
   </div>
 </div>

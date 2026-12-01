@@ -111,13 +111,18 @@ body.noside #side { display: none; }
 .time { font-variant-numeric: tabular-nums; color: var(--fg-2); }
 .time #tCur { color: var(--fg); font-weight: 600; display: inline-block; min-width: 50px; text-align: right; }
 .zoom { display: inline-flex; gap: 4px; }
+.seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; }
+.seg button { font: inherit; color: var(--fg-2); background: var(--panel); border: 0; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
+.seg button + button { border-left: 1px solid var(--line-2); }
+.seg button.on { background: var(--accent); color: #fff; }
+#toneVol { width: 80px; }
 
 /* ---------------- timeline */
 .timeline {
   flex: none; overflow: auto; background: var(--panel); border-bottom: 1px solid var(--line); position: relative;
   max-height: 62vh; outline: none;
 }
-#content { position: relative; }
+#content { position: relative; user-select: none; -webkit-user-select: none; }
 .lane { display: flex; border-bottom: 1px solid var(--line); }
 .lane .lab {
   position: sticky; left: 0; z-index: 5; width: var(--lab-w); flex: none; background: var(--panel);
