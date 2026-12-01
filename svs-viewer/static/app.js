@@ -70,33 +70,44 @@ function fromHash() {
 }
 const go = (song, stem) => { location.hash = '#/' + encodeURIComponent(song) + '/' + encodeURIComponent(stem); };
 
-const SUM_FLAG = {
-  missing: ['不在汇总', 'annotations.json 里确认没有 wav_fn 指向这条切片'],
-  ambiguous: ['汇总重复', 'annotations.json 里有多条 wav_fn 指向这条切片'],
+const FLAG = {
+  noaudio: ['无音频', 'bad', '没有同名音频文件'],
+  nojson: ['无JSON', 'bad', '没有同名标注 JSON'],
+  notg: ['无TG', 'warn', '没有同名 TextGrid'],
+  missing: ['不在汇总', 'mute', 'annotations.json 里确认没有 wav_fn 指向这条切片'],
+  ambiguous: ['汇总重复', 'warn', 'annotations.json 里有多条 wav_fn 指向这条切片'],
+};
+const ICON = {
+  chev: '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>',
+  wave: '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h1.5M5 5v6M8 3v10M11 5.5v5M14 8h-.5"/></svg>',
+  file: '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.8h5.2L12.5 5v9.2H4z"/><path d="M9 1.8V5.3h3.5"/></svg>',
 };
 function sliceRow(id, sl) {
   const on = S.cur && S.cur.song === id && S.cur.stem === sl.stem;
-  const fl = [!sl.audio && ['无音频'], !sl.json && ['无JSON'], !sl.textgrid && ['无TG'], SUM_FLAG[sl.summary]].filter(Boolean);
-  return `<div class="slice${on ? ' on' : ''}" data-song="${esc(id)}" data-stem="${esc(sl.stem)}">${esc(sl.stem)}<span class="flags">${fl.map(([f, t]) => `<span class="flag"${t ? ` title="${esc(t)}"` : ''}>${f}</span>`).join('')}</span></div>`;
+  const fl = [!sl.audio && 'noaudio', !sl.json && 'nojson', !sl.textgrid && 'notg', FLAG[sl.summary] && sl.summary].filter(Boolean);
+  return `<div class="slice${on ? ' on' : ''}" role="treeitem" tabindex="-1" data-song="${esc(id)}" data-stem="${esc(sl.stem)}" title="${esc(id + ' / ' + sl.stem)}">` +
+    `${ICON.wave}<span class="stem">${esc(sl.stem)}</span><span class="flags">` +
+    fl.map(k => `<span class="flag ${FLAG[k][1]}" title="${esc(FLAG[k][2])}">${FLAG[k][0]}</span>`).join('') + '</span></div>';
 }
 function songBody(id) {
   const s = S.songCache[id];
-  if (!s) { loadSong(id).then(() => { rerenderSong(id); markCurrent(); }); return '<div class="slice muted">加载中…</div>'; }
-  if (s.error) return `<div class="slice muted">读取失败：${esc(s.error)}</div>`;
-  return (s.slices.map(sl => sliceRow(id, sl)).join('') || '<div class="slice muted">没有切片</div>') +
-    (s.other_files.length ? `<div class="other muted small" title="同目录下不是切片的文件，没有列为切片">另有 ${s.other_files.map(esc).join('、')}</div>` : '');
+  if (!s) { loadSong(id).then(() => { rerenderSong(id); markCurrent(); }); return '<div class="sbody"><div class="note">加载中…</div></div>'; }
+  if (s.error) return `<div class="sbody"><div class="note bad">读取失败：${esc(s.error)}</div></div>`;
+  return '<div class="sbody" role="group">' + (s.slices.map(sl => sliceRow(id, sl)).join('') || '<div class="note">没有切片</div>') +
+    (s.other_files.length ? `<div class="note" title="同目录下不是切片的文件，没有列为切片">${ICON.file}${s.other_files.map(esc).join('、')}</div>` : '') + '</div>';
 }
 function songHtml(id) {
   const open = S.open.has(id);
-  const n = S.songCache[id] ? S.songCache[id].slices.length : '';
-  return `<div class="song" data-id="${esc(id)}"><div class="sname" data-song="${esc(id)}"><span class="caret">${open ? '▾' : '▸'}</span>${esc(id)}<span class="n">${n}</span></div>${open ? songBody(id) : ''}</div>`;
+  const s = S.songCache[id], cur = S.cur && S.cur.song === id;
+  const n = s ? `<span class="n">${s.slices.length}</span>` : '';
+  return `<div class="song${open ? ' open' : ''}${cur ? ' cur' : ''}" data-id="${esc(id)}"><div class="sname" role="treeitem" aria-expanded="${open}" data-song="${esc(id)}" title="${esc(id)}">${ICON.chev}<span class="sid">${esc(id)}</span>${n}</div>${open ? songBody(id) : ''}</div>`;
 }
 function renderSongs() {
   const { ids, total, matched, q } = S.page;
   let html = ids.map(songHtml).join('');
-  if (ids.length < matched) html += `<div style="padding:8px 12px"><button class="btn" id="btnMore">再加载 ${Math.min(PAGE, matched - ids.length)} 首（已显示 ${ids.length} / ${matched}）</button></div>`;
-  $('#songList').innerHTML = html || '<div class="muted small" style="padding:12px">没有匹配的歌曲</div>';
-  $('#songStats').textContent = `${total} 个歌曲目录` + (q ? ` · 匹配 ${matched}` : '');
+  if (ids.length < matched) html += `<button class="more" id="btnMore">再加载 ${Math.min(PAGE, matched - ids.length)} 首 <span>已显示 ${ids.length} / ${matched}</span></button>`;
+  $('#songList').innerHTML = html || `<div class="empty-list">${q ? '没有匹配的歌曲' : '数据目录里没有歌曲目录'}</div>`;
+  $('#songStats').textContent = q ? `匹配 ${matched} / ${total} 首` : `${total} 首歌`;
   $('#btnMore')?.addEventListener('click', () => loadSongs(false, true));
 }
 function rerenderSong(id) {
@@ -105,7 +116,9 @@ function rerenderSong(id) {
 }
 function markCurrent() {
   $$('.slice.on').forEach(e => e.classList.remove('on'));
+  $$('.song.cur').forEach(e => e.classList.remove('cur'));
   if (!S.cur) return;
+  document.querySelector(`.song[data-id="${CSS.escape(S.cur.song)}"]`)?.classList.add('cur');
   const el = document.querySelector(`.slice[data-song="${CSS.escape(S.cur.song)}"][data-stem="${CSS.escape(S.cur.stem)}"]`);
   if (el) { el.classList.add('on'); el.scrollIntoView({ block: 'nearest' }); }
 }
@@ -892,6 +905,20 @@ $('#content').addEventListener('pointerup', e => {
 });
 let searchT; $('#search').addEventListener('input', () => { clearTimeout(searchT); searchT = setTimeout(() => loadSongs(), 250); });
 $('#btnRescan').onclick = () => loadSongs(true);
+$('#btnCollapseAll').onclick = () => { S.open.clear(); renderSongs(); markCurrent(); };
+// drag the sidebar's right edge to resize it (remembered in this browser)
+(() => {
+  const side = $('#side'), set = w => { side.style.width = Math.max(200, Math.min(480, w)) + 'px'; };
+  try { const w = +localStorage.getItem('svsv.sideW'); if (w) set(w); } catch { }
+  let x0 = null, w0 = 0;
+  $('#sideResize').addEventListener('pointerdown', e => { x0 = e.clientX; w0 = side.offsetWidth; e.target.setPointerCapture(e.pointerId); document.body.classList.add('resizing'); });
+  $('#sideResize').addEventListener('pointermove', e => { if (x0 != null) set(w0 + e.clientX - x0); });
+  $('#sideResize').addEventListener('pointerup', () => {
+    if (x0 == null) return; x0 = null; document.body.classList.remove('resizing');
+    try { localStorage.setItem('svsv.sideW', side.offsetWidth); } catch { }
+    drawWave();
+  });
+})();
 $('#btnSide').onclick = () => { document.body.classList.toggle('noside'); setTimeout(drawWave); };
 $('#btnPrevSlice').onclick = () => stepSlice(-1);
 $('#btnNextSlice').onclick = () => stepSlice(1);

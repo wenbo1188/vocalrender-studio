@@ -20,11 +20,17 @@
 <div class="body">
   <aside id="side">
     <div class="sidehead">
-      <input id="search" type="search" placeholder="筛选歌曲 ID / 切片名" autocomplete="off">
-      <button class="btn icon" id="btnRescan" title="重新扫描数据目录">⟳</button>
+      <div class="searchbox">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5 14 14"/></svg>
+        <input id="search" type="search" placeholder="筛选歌曲 ID" autocomplete="off" spellcheck="false">
+      </div>
+      <button class="iconbtn" id="btnRescan" title="重新扫描数据目录" aria-label="重新扫描数据目录">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.7-4"/><path d="M12.3 1.6v2.8H9.5"/></svg>
+      </button>
     </div>
-    <div id="songStats" class="muted small"></div>
+    <div class="sidestats"><span id="songStats"></span><button class="linkbtn" id="btnCollapseAll" title="收起所有歌曲">全部收起</button></div>
     <div id="songList" role="tree"></div>
+    <div id="sideResize" title="拖动调整宽度" aria-hidden="true"></div>
   </aside>
 
   <main id="main">
