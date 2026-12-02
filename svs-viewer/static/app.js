@@ -136,6 +136,7 @@ async function stepSlice(d) {
 let loadSeq = 0;
 async function openSlice(song, stem) {
   const seq = ++loadSeq;
+  $('#liveStatus').textContent = '';
   P.stop(); P.unload();
   S.cur = { song, stem }; S.sel = null; S.f0 = null; S.info = null;
   if (!S.open.has(song)) { S.open.add(song); rerenderSong(song); }
@@ -152,13 +153,74 @@ async function openSlice(song, stem) {
   build(); fit(); renderAll();
   if (info.summary.pending) pollSummary(seq);
   if (info.files.audio) {
-    try { await P.load('/data/' + info.files.audio.split('/').map(encodeURIComponent).join('/')); }
+    info.audioLoading = true;
+    try {
+      const audio = await P.readAudio(info);
+      if (seq !== loadSeq) { if (audio.url) URL.revokeObjectURL(audio.url); return; }
+      P.installAudio(audio);
+    }
     catch (e) { if (seq === loadSeq) addNotice('err', '音频加载失败：' + e.message); return; }
+    finally { info.audioLoading = false; }
     if (seq !== loadSeq) return;
     build(); renderAll();
     if ($('#chkF0').checked) computeF0();
   }
 }
+// Poll only the visible slice. Stage new files before replacing the displayed snapshot.
+let checkingSlice = false;
+async function checkSlice() {
+  if (document.hidden || checkingSlice || S.info?.audioLoading || !S.info?.revision) return;
+  const current = S.info, seq = loadSeq;
+  const query = new URLSearchParams(S.cur).toString();
+  const status = $('#liveStatus');
+  let audio;
+  checkingSlice = true;
+  try {
+    const revision = await api('/api/slice-version?' + query);
+    if (seq !== loadSeq) return;
+    if (JSON.stringify(revision) === JSON.stringify(current.revision)) {
+      status.textContent = '';
+      return;
+    }
+    if (P.playing) { status.textContent = '数据已更新，暂停后刷新'; return; }
+    if (!Object.values(revision).some(Boolean)) {
+      status.textContent = '切片已移除，当前显示上次读取的内容';
+      return;
+    }
+    const next = await api('/api/slice?' + query);
+    if (seq !== loadSeq || P.playing) return;
+    if (next.json_error || next.textgrid_error) {
+      status.textContent = '新标注暂时无法读取，正在重试';
+      return;
+    }
+    const audioChanged = current.revision.audio !== next.revision.audio;
+    if (audioChanged && next.files.audio) audio = await P.readAudio(next);
+    if (seq !== loadSeq || P.playing) return;
+    const cursor = P.pos(), selection = selSpan();
+    if (audioChanged) {
+      P.unload(); S.f0 = null; S.f0For = null;
+      if (audio) { P.installAudio(audio); audio = null; }
+    }
+    S.info = next;
+    setSummary(next.summary);
+    build();
+    S.sel = selection && selection.start < S.dur
+      ? { l: 'time', start: selection.start, end: Math.min(selection.end, S.dur) } : null;
+    P.seek(cursor);
+    renderAll();
+    if (audioChanged && $('#chkF0').checked) computeF0();
+    if (next.summary.pending) pollSummary(seq);
+    status.textContent = '已刷新';
+  } catch {
+    if (seq === loadSeq) status.textContent = '自动刷新暂不可用，正在重试';
+  } finally {
+    if (audio?.url) URL.revokeObjectURL(audio.url);
+    checkingSlice = false;
+  }
+}
+setInterval(checkSlice, 2000);
+document.addEventListener('visibilitychange', checkSlice);
+
 // summary status: matched / missing / ambiguous / unverifiable. Only "matched" offers the entry as a source;
 // otherwise the slice's own JSON is used.
 function setSummary(sm) {
@@ -635,25 +697,30 @@ const P = {
     this.applyGains(true);
     return this.ctx;
   },
-  async load(url) {
-    const r = await fetch(url);
+  async readAudio(info) {
+    const url = '/data/' + info.files.audio.split('/').map(encodeURIComponent).join('/')
+      + '?v=' + encodeURIComponent(info.revision.audio);
+    const r = await fetch(url, { cache: 'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const bytes = await r.arrayBuffer();
-    this.ensureCtx();
+    const ctx = this.ensureCtx();
     try {
-      this.buf = await this.ctx.decodeAudioData(bytes.slice(0));
-      this.chan = this.buf.getChannelData(0);
-      this.audioDur = this.buf.duration;
-      this.sr = sniffRate(bytes) || this.buf.sampleRate;
-    } catch (e) {
-      // the browser could not decode it for Web Audio: plain <audio> playback for the vocal, no waveform
-      this.url = URL.createObjectURL(new Blob([bytes], { type: r.headers.get('Content-Type') || 'audio/flac' }));
-      this.el = new Audio(this.url); this.el.preload = 'auto';
-      if ('preservesPitch' in this.el) this.el.preservesPitch = true; else this.el.mozPreservesPitch = true;
-      await new Promise((ok, bad) => { this.el.onloadedmetadata = ok; this.el.onerror = () => bad(new Error('浏览器无法解码此音频')); });
-      this.audioDur = this.el.duration;
-      addNotice('info', '浏览器无法用 Web Audio 解码这段音频，已改用普通播放：没有波形，人声不能与标注音高叠加，起止精度约一帧。');
+      const buf = await ctx.decodeAudioData(bytes.slice(0));
+      return { buf, chan: buf.getChannelData(0), audioDur: buf.duration, sr: sniffRate(bytes) || buf.sampleRate };
+    } catch {
+      const blob = URL.createObjectURL(new Blob([bytes], { type: r.headers.get('Content-Type') || 'audio/flac' }));
+      const el = new Audio();
+      el.preload = 'auto'; el.preservesPitch = true;
+      try {
+        await new Promise((ok, bad) => { el.onloadedmetadata = ok; el.onerror = bad; el.src = blob; });
+      } catch {
+        URL.revokeObjectURL(blob); throw new Error('浏览器无法解码此音频');
+      }
+      return { url: blob, el, audioDur: el.duration };
     }
+  },
+  installAudio(audio) {
+    Object.assign(this, audio);
     this.vCache.clear(); this.tCache.clear();
     this.updateDuration();
   },
