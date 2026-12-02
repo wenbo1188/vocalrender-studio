@@ -66,6 +66,33 @@ class ViewerTest(unittest.TestCase):
         return json.load(self.get(path))
 
     # ---- listing
+    def test_slice_version_matches_displayed_files(self):
+        query = "?song=song_0001&stem=0_vocal"
+        revision = self.j("/api/slice-version" + query)
+        self.assertEqual(revision, self.j("/api/slice" + query)["revision"])
+        self.assertTrue(all(revision.values()))
+
+    def test_revision_tracks_file_updates_and_removal(self):
+        with tempfile.TemporaryDirectory() as root:
+            song = os.path.join(root, "song")
+            os.mkdir(song)
+            ds = server.Dataset(root, os.path.join(root, "cache"))
+            for name in ("clip.json", "clip.flac", "clip.TextGrid"):
+                with open(os.path.join(song, name), "wb") as f:
+                    f.write(b"one")
+            _, before = ds.current_files("song", "clip")
+            with open(os.path.join(song, "clip.json"), "ab") as f:
+                f.write(b"two")
+            os.remove(os.path.join(song, "clip.TextGrid"))
+            _, after = ds.current_files("song", "clip")
+            self.assertNotEqual(before["json"], after["json"])
+            self.assertEqual(before["audio"], after["audio"])
+            self.assertIsNone(after["textgrid"])
+            with open(os.path.join(song, "clip.TextGrid"), "wb") as f:
+                f.write(b"restored")
+            _, restored = ds.current_files("song", "clip")
+            self.assertIsNotNone(restored["textgrid"])
+
     def test_song_pages(self):
         r = self.j("/api/songs?limit=2")
         self.assertEqual((r["total"], r["songs"]), (3, ["song_0001", "song_0002"]))

@@ -27,6 +27,7 @@ import mimetypes
 import os
 import re
 import sys
+import stat
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -468,8 +469,37 @@ class Dataset:
         try:
             d = read_json(self.path(rel))
         except Exception:  # noqa: BLE001
-            return True  # unreadable: keep it visible so the problem can be seen
+            return os.path.basename(rel).lower() != "metadata.json"
         return isinstance(d, dict) and any(k in d for k in SLICE_KEYS)
+
+    def current_files(self, song, stem):
+        """Inspect just this song; stat only matching slice files."""
+        if any(v in ("", ".", "..") or "/" in v or chr(92) in v for v in (song, stem)):
+            raise FileNotFoundError("invalid slice")
+        files = dict.fromkeys(("audio", "json", "textgrid"))
+        revision = files.copy()
+        try:
+            with os.scandir(self.path(song)) as entries:
+                matches = sorted((e for e in entries if e.name.startswith(stem + ".")), key=lambda e: e.name)
+        except FileNotFoundError:
+            matches = []
+        for entry in matches:
+            name, ext = os.path.splitext(entry.name)
+            ext = ext.lower()
+            if name != stem or ext not in SLICE_EXT:
+                continue
+            kind = "audio" if ext in AUDIO_EXT else ext[1:]
+            if kind == "audio" and files[kind] and ext != ".flac":
+                continue
+            try:
+                st = entry.stat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            files[kind] = song + "/" + entry.name
+            revision[kind] = f"{entry.name}:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}"
+        return files, revision
 
     def step(self, song, stem, d):
         """Next / previous slice across songs (skips songs without slices)."""
@@ -537,6 +567,9 @@ class Handler(BaseHTTPRequestHandler):
                     dict(x, summary=sm.quick(s["id"], x["stem"])) for x in s["slices"]]))
             if u.path == "/api/step":
                 return self.send_json({"to": self.ds.step(q.get("song", ""), q.get("stem", ""), -1 if q.get("d") == "-1" else 1)})
+            if u.path == "/api/slice-version":
+                _, revision = self.ds.current_files(q.get("song", ""), q.get("stem", ""))
+                return self.send_json(revision)
             if u.path == "/api/slice":
                 return self.send_json(self.slice_info(q.get("song", ""), q.get("stem", ""), q.get("only") == "summary"))
             if u.path.startswith("/data/"):
@@ -557,15 +590,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": errstr(e)}, 500)
 
     def slice_info(self, song, stem, only_summary=False):
-        sl = next((s for s in self.ds.song(song)["slices"] if s["stem"] == stem), None)
-        if sl is None:
-            sl = next((s for s in self.ds.song(song, force=True)["slices"] if s["stem"] == stem), None)
-        if sl is None:
+        sl, revision = self.ds.current_files(song, stem)
+        if not any(sl.values()):
             raise FileNotFoundError(f"{song}/{stem}")
         out = {"song": song, "stem": stem, "summary": self.ds.summary.lookup(song, stem)}
         if only_summary:
             return out
-        out.update({"files": {k: sl[k] for k in ("audio", "json", "textgrid")},
+        out.update({"files": sl, "revision": revision,
                     "json": None, "json_error": None, "textgrid": None, "textgrid_error": None})
         if sl["json"]:
             try:
