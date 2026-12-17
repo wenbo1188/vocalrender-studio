@@ -4,14 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SVS 标注查看器</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header class="top">
   <button class="btn icon" id="btnSide" title="显示 / 隐藏切片列表">☰</button>
   <h1>SVS 标注查看器</h1>
+  <a id="modeLink" class="btn" href="/label" hidden>人工标注</a>
+  <a id="legacyLink" class="btn" href="/label/legacy" hidden>独立音符轨</a>
   <span class="root" id="rootInfo"></span>
   <span class="spacer"></span>
+  <div id="gtTools" hidden>
+  <button class="btn" id="gtWord">新增字音符</button>
+  <button class="btn" id="gtUndo">撤销</button><button class="btn" id="gtRedo">重做</button>
+  <button class="btn primary" id="gtSave">保存 GT</button><output id="gtSaveStatus" role="status" aria-live="polite" style="font-size:12px"></output>
+    <button class="btn" id="gtExport">导出到 Studio</button>
+  </div>
   <button class="btn" id="btnPrevSlice" title="上一条切片（[）">‹ 上一条</button>
   <button class="btn" id="btnNextSlice" title="下一条切片（]）">下一条 ›</button>
   <button class="btn icon" id="btnHelp" title="快捷键（?）">?</button>
@@ -63,6 +71,7 @@
           <button data-mode="both" title="人声和标注音高同时播放，共用时间轴（B）">人声＋标注</button>
         </span>
         <label title="标注音高的音量"><span class="muted small">标注音量</span><input type="range" id="toneVol" min="0" max="100" value="50"></label>
+        <label hidden>音频 <select id="gtAudio"><option value="vocal">分离人声</option><option value="original">原曲</option></select></label>
         <span class="time"><span id="tCur">0.000</span> / <span id="tDur">0.000</span> s</span>
         <span class="muted small" id="selInfo"></span>
         <label>速度
@@ -86,6 +95,14 @@
 
       <section class="lower">
         <div class="inspector" id="inspector"></div>
+        <form id="gtEdit" class="inspector" hidden>
+<label>歌词 <input name="lyric" required></label>
+<label>音高 <span class="pitch-edit"><input name="name" aria-label="音名" placeholder="C4"> · MIDI <input name="midi" aria-label="MIDI 音高" type="number" min="0" max="127" step="1"></span></label>
+<label>时值 <select name="rhythm"></select></label>
+<label>起点（秒） <input name="start" type="number" step="any" min="0" required></label>
+<label>终点（秒） <input name="end" type="number" step="any" min="0" required></label>
+<button class="btn">应用修改</button><button class="btn" id="gtDelete" type="button">删除</button>
+</form>
         <div class="tablewrap" id="tableWrap"></div>
       </section>
     </div>
@@ -120,6 +137,7 @@
   </div>
 </div>
 
-<script src="app.js"></script>
+<script src="/app.js"></script>
+<script src="/label-editor.js"></script>
 </body>
 </html>

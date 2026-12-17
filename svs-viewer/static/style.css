@@ -270,3 +270,53 @@ table.keys td:first-child { color: var(--fg-2); white-space: nowrap; }
   .inspector { width: auto; border-right: 0; border-bottom: 1px solid var(--line); }
   .top .root { display: none; }
 }
+
+.lane.pitch .blk:has(.note-grip) { padding-inline: 6px; }
+.note-grip { position: absolute; top: 0; bottom: 0; width: min(7px, 32%); cursor: ew-resize; touch-action: none; }
+.note-grip[data-edge="start"] { left: 0; }
+.note-grip[data-edge="end"] { right: 0; }
+.blk:hover .note-grip, .blk.sel .note-grip { background: #ffffff50; }
+#gtEdit label {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0}
+#gtEdit input,#gtEdit select {width:105px}
+#gtEdit .pitch-edit {display:flex;align-items:center;gap:5px}
+#gtEdit .pitch-edit input {width:55px}
+.editing .lane.pitch .blk {justify-content:center}
+
+.lane.pitch .lab .t, .lane.pitch .lab .sub { display: none; }
+.lane.pitch .piano-key {
+  position: absolute; left: 0; right: 0; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: flex-end;
+  padding-right: 7px; font-size: 10px;
+  border-bottom: 1px solid #9aa6b6;
+}
+.lane.pitch .piano-key.white { background: #edf1f6; color: #172334; }
+.lane.pitch .piano-key.black {
+  right: 18%; background: #263449; color: #fff;
+  border-color: #0f1928; border-radius: 0 3px 3px 0;
+}
+
+.lane.pitch button.piano-key {
+  padding: 0 7px 0 0;
+  border: 0;
+  border-bottom: 1px solid #9aa6b6;
+  cursor: pointer;
+}
+.lane.pitch button.piano-key:hover { filter: brightness(1.12); }
+.lane.pitch button.piano-key:active { background: #efca79; color: #172334; }
+.lane.pitch button.piano-key:focus-visible { outline: 2px solid #edac42; outline-offset: -2px; }
+
+#gtSaveStatus[data-state="success"] { color: var(--tag-ok-fg, #208051); }
+#gtSaveStatus[data-state="error"] { color: var(--tag-bad-fg, #bb2636); }
+
+.editing .lane.pitch .blk:not(.zero) { cursor: ns-resize; touch-action: none; }
+.lane.pitch .blk.pitch-dragging { z-index: 4; outline: 2px solid var(--sel); }
+.lane.pitch .blk.pitch-dragging::after {
+  content: attr(data-drag-pitch); margin-left: 3px; font-weight: bold;
+}
+
+#gtTools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.top a.btn { text-decoration: none; white-space: nowrap; }
+.editing .top { flex-wrap: wrap; height: auto; padding-block: 8px; }
+.editing #rootInfo { display: none; }
+.editing #inspector:empty { display: none; }
+.editing #gtEdit { min-height: 0; }

@@ -2038,6 +2038,41 @@ function settingsDlg(){const s=S.service;
   o.querySelector('#sSave').onclick=()=>{apply();saveService();closeDialog();renderAll();toast(s.mode==='demo'?'已切换到演示服务':'已切换到远程服务')}})}
 // ---- Timed transcriptions: text / note_pitch / note_type / duration (seconds), optional time [ms] and f0 ----
 function asList(v){return Array.isArray(v)?v.map(String):String(v==null?'':v).trim().split(/\s+/).filter(Boolean)}
+// The label workspace stores two independent tracks in seconds. Keep all
+// onsets (including gaps) until the existing score quantizer runs.
+function isGT(d){return d?.version===1&&Array.isArray(d.words)&&Array.isArray(d.notes)}
+function parseGT(d){
+ const seen=new Set(),ids=new Map(),items=[];
+ d.words.forEach((w,i)=>{if(w.word_id)ids.set(w.word_id,i)});
+ d.notes.forEach((n,i)=>{
+  let owner=d.pitch2word?.[i]??ids.get(n.word_id);
+  if(!d.words[owner]){
+   let best=0;
+   d.words.forEach((w,j)=>{const overlap=Math.min(n.end,w.end)-Math.max(n.start,w.start);
+    if(overlap>best){best=overlap;owner=j}});
+  }
+  if(!Number.isInteger(n.pitch)||n.pitch<0||n.pitch>127)throw Error('GT 音高超出 MIDI 范围');
+  items.push({...n,owner});
+ });
+ d.words.forEach((w,i)=>{
+  if(/^<?(SP|AP)>?$/.test(w.text)&&!items.some(n=>n.owner===i))items.push({...w,owner:i,pitch:0});
+ });
+ if(!items.length)throw Error('GT 没有可导入的音符');
+ const rows=[];
+ for(const n of items.sort((a,b)=>a.start-b.start)){
+  if(!Number.isFinite(n.start)||!Number.isFinite(n.end)||n.start<0||n.end<=n.start)throw Error('GT 起止时间无效');
+  const word=d.words[n.owner],text=word&&!seen.has(n.owner)?word.text:'-';
+  if(word)seen.add(n.owner);
+  let row=rows[rows.length-1];
+  if(!row||row.source!==n.source||Math.abs(row.end-n.start)>1e-6){
+   row={source:n.source,name:n.source||d.stem||d.song,time:[n.start*1000],text:[],note_pitch:[],duration:[]};
+   rows.push(row);
+  }
+  row.text.push(text);row.note_pitch.push(n.pitch);row.duration.push(n.end-n.start);row.end=n.end;
+ }
+ return parseTranscript(rows);
+}
+function gtTempo(d){return isGT(d)&&+d.bpm>=40&&+d.bpm<=240?+d.bpm:null}
 function isTranscript(d){const a=Array.isArray(d)?d:[d];return a.length>0&&a.every(x=>x&&typeof x==='object'&&x.text!=null&&x.duration!=null&&x.note_pitch!=null)}
 function isLabel(d){const x=Array.isArray(d)?d[0]:d;return!!(x&&Array.isArray(x.word)&&Array.isArray(x.pitch)&&Array.isArray(x.note))}
 function parseTranscript(d){const a=Array.isArray(d)?d:[d];let clock=0;
@@ -2279,7 +2314,7 @@ function importDlg(prefill){
   let type=pm?(pmXml?'xml':'midi'):'json',parsed=null,t=null;const body=o.querySelector('#impBody'),go=o.querySelector('#impGo');
   const st={sel:null,bpm:90,auto:90,grid:1,ref:true,part:0,legato:true};
   const draw=()=>{parsed=null;go.textContent='导入';go.disabled=false;body.innerHTML=type==='midi'?`<label class="drop" for="impMidi" id="impMidiDrop">选择 .mid / .midi 文件<br><span class="hint">也可以直接把 MIDI 文件拖进窗口</span></label><input type="file" id="impMidi" accept=".mid,.midi,.kar" hidden><div id="impPrev" style="margin-top:12px"></div>`
-   :type==='json'?`<div class="row" style="justify-content:space-between;margin-bottom:8px"><span class="hint">支持 VocalRender 标注 JSON（word / pitch / note / pitch2word / bpm）、标记序列（<span class="mono">阳 &lt;P_57&gt; &lt;NOTE_8&gt; … &lt;BPM_120&gt;</span>，“·”为连音），以及带时长的歌唱转写（text / note_pitch / duration 秒，可带 time 和 f0）。</span><label class="btn line" for="impJsonFile" style="flex:none">选择文件…</label><input type="file" id="impJsonFile" accept=".json,.txt" hidden></div><textarea id="impText" spellcheck="false" placeholder='粘贴 JSON 或标记序列，或点“选择文件…”'></textarea><div id="impPrev" style="margin-top:12px"></div>`
+   :type==='json'?`<div class="row" style="justify-content:space-between;margin-bottom:8px"><span class="hint">支持 SVS 人工标注 GT（words / notes）、VocalRender 标注 JSON（word / pitch / note / pitch2word / bpm）、标记序列（<span class="mono">阳 &lt;P_57&gt; &lt;NOTE_8&gt; … &lt;BPM_120&gt;</span>，“·”为连音），以及带时长的歌唱转写（text / note_pitch / duration 秒，可带 time 和 f0）。</span><label class="btn line" for="impJsonFile" style="flex:none">选择文件…</label><input type="file" id="impJsonFile" accept=".json,.txt" hidden></div><textarea id="impText" spellcheck="false" placeholder='粘贴 JSON 或标记序列，或点“选择文件…”'></textarea><div id="impPrev" style="margin-top:12px"></div>`
    :type==='xml'?`<label class="drop" for="impXml" id="impMidiDrop">选择 .musicxml / .xml / .mxl 文件<br><span class="hint">MuseScore、Sibelius、Finale、Dorico 等打谱软件导出的 MusicXML；也可以直接把文件拖进窗口</span></label><input type="file" id="impXml" accept=".musicxml,.xml,.mxl" hidden>
     <details class="imp-paste" style="margin-top:8px"><summary class="hint" style="cursor:pointer">或者粘贴 MusicXML 文本</summary><textarea id="impXmlText" spellcheck="false" placeholder="<?xml version=&quot;1.0&quot;?>&#10;<score-partwise …>" style="margin-top:6px;min-height:90px"></textarea></details><div id="impPrev" style="margin-top:12px"></div>`
    :`<textarea id="impText" spellcheck="false" placeholder="X:1&#10;L:1/8&#10;Q:1/4=90&#10;K:C&#10;E G A2 G E D2 |&#10;w: 晚 风 吹 过 旧 街"></textarea><p class="hint">由服务端 <span class="mono">POST /score/import</span> 解析，小写 w: 行作为对齐歌词，下划线 _ 表示连音。</p>`;
@@ -2326,13 +2361,13 @@ function importDlg(prefill){
     catch(e){prev().innerHTML=`<p class="hint" style="color:var(--err)">${esc(e.message)}</p>`}return}
    let d;try{d=JSON.parse(txt)}catch(e){prev().innerHTML=`<p class="hint" style="color:var(--err)">不是有效的 JSON：${esc(e.message)}</p>`;return}
    try{
-    if(isTranscript(d)){const segs=parseTranscript(d);st.sel=new Set(segs.map((_,i)=>i));st.auto=st.bpm=estimateBpm(segs);parsed={kind:'transcript',segs};showTranscript()}
+    if(isGT(d)||isTranscript(d)){const segs=isGT(d)?parseGT(d):parseTranscript(d);st.sel=new Set(segs.map((_,i)=>i));st.auto=estimateBpm(segs);st.bpm=gtTempo(d)||st.auto;parsed={kind:'transcript',segs,gt:isGT(d)};showTranscript()}
     else if(isLabel(d)){const x=Array.isArray(d)?d[0]:d,ev=fromLabel(x);parsed={kind:'label',x,ev};prev().innerHTML=`<div class="card imp-stats">识别为 <b>VocalRender 标注</b>${Array.isArray(d)&&d.length>1?`（共 ${d.length} 条，导入第一条）`:''} · ${ev.length} 个事件 · ${x.bpm||S.bpm} BPM</div>`}
-    else prev().innerHTML='<p class="hint" style="color:var(--err)">没认出这个 JSON 的格式。需要 word / pitch / note / pitch2word，或 text / note_pitch / duration 字段。</p>'}
+    else prev().innerHTML='<p class="hint" style="color:var(--err)">没认出这个 JSON 的格式。需要 GT 的 words / notes、word / pitch / note / pitch2word，或 text / note_pitch / duration 字段。</p>'}
    catch(e){prev().innerHTML=`<p class="hint" style="color:var(--err)">${esc(e.message)}</p>`}}
   function showTranscript(){const segs=parsed.segs,hasTime=segs.some(s=>s.start>0),hasF0=segs.some(s=>s.f0&&s.f0.length),langs=[...new Set(segs.map(s=>s.lang).filter(Boolean))];
    const foreign=langs.filter(l=>!/mandarin|chinese|zh|cmn|中文|普通话|汉语/i.test(l));
-   prev().innerHTML=`<div class="imp-stats">识别为 <b>带时长的歌唱转写</b> · ${segs.length} 个片段${hasF0?` · 含原唱音高（每 ${Math.round(segs.find(s=>s.f0).f0hop*1000)} ms 一个点）`:''}</div>
+   prev().innerHTML=`<div class="imp-stats">识别为 <b>${parsed.gt?'SVS 人工标注 GT':'带时长的歌唱转写'}</b> · ${segs.length} 个片段${hasF0?` · 含原唱音高（每 ${Math.round(segs.find(s=>s.f0).f0hop*1000)} ms 一个点）`:''}</div>
     <div class="imp-segs">${segs.map((s,i)=>`<label class="imp-seg"><input type="checkbox" data-seg="${i}" ${st.sel.has(i)?'checked':''}><span class="nm">${esc(s.name)}</span><span class="t">${hasTime?fmtTime(s.start).slice(0,8)+' · ':''}${s.total.toFixed(1)} 秒 · ${s.count} 个音</span></label>`).join('')}</div>
     <div class="row" style="gap:16px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">
      <div class="fld" style="margin:0"><label for="impBpm">速度 BPM <span class="hint">（自动检测 ${st.auto}）</span></label><div class="row"><input class="inp mono" id="impBpm" type="number" min="40" max="240" value="${st.bpm}" style="width:90px"><button class="btn line" id="impAuto" ${st.bpm===st.auto?'disabled':''}>恢复检测值</button></div></div>
@@ -2397,6 +2432,7 @@ function readScoreText(text){text=text.replace(/^﻿/,'').trim();if(!text)throw 
  if(!/^[\[{]/.test(text)){if(!isTokenScore(text))throw new Error('没认出格式：不是标记序列、JSON 或 MusicXML');const r=parseTokenScore(text);return{events:r.ev,bpm:r.bpm||S.bpm,kind:'标记序列'+(r.bpm?'':'（没写速度，按当前速度）')}}
  let d;try{d=JSON.parse(text)}catch(e){throw new Error('不是有效的 JSON：'+e.message)}
  if(d&&d.format==='vocalrender-studio-project'&&Array.isArray(d.events))return{events:d.events.map(e=>({...e,id:uid()})),bpm:+d.bpm||90,bpb:+d.bpb||null,kind:'工程文件'};
+ if(isGT(d)){const segs=parseGT(d),bpm=gtTempo(d)||estimateBpm(segs);return{events:quantizeTranscript(segs,bpm,1).events,bpm,kind:'SVS 人工标注 GT'}}
  if(isTranscript(d)){const segs=parseTranscript(d),bpm=estimateBpm(segs);return{events:quantizeTranscript(segs,bpm,1).events,bpm,kind:'带时长的歌唱转写（自动检测速度）'}}
  if(isLabel(d)){const x=Array.isArray(d)?d[0]:d;return{events:fromLabel(x),bpm:+x.bpm||S.bpm,kind:'VocalRender 标注'}}
  throw new Error('没认出这个 JSON 的格式')}
@@ -2516,7 +2552,7 @@ function compareDlg(){
 // Files opened or dropped: a project, or a score to import
 function openJSONText(text,ref,fname){if(!/^\s*[\[{]/.test(text)&&isTokenScore(text)){importDlg(text);return}
  let d;try{d=JSON.parse(text)}catch(e){throw new Error('文件不是有效的 JSON，也不是 VocalRender 标记序列')}
- if(isTranscript(d)||isLabel(d)){importDlg(text);return}
+ if(isGT(d)||isTranscript(d)||isLabel(d)){importDlg(text);return}
  loadProject(d,ref);toast('已打开 '+fname)}
 // Token-sequence score: `阳 <P_57> <NOTE_8> 光 <P_62> <NOTE_8> … SP <P_0> <NOTE_8> <BPM_120>`
 // A word is followed by its pitch and note value; `·` / `-` / `~` (or a pitch+value with no word before it) continues the

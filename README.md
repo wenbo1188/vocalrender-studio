@@ -7,7 +7,7 @@
 - **网页版**：根目录的 `index.html`，单文件、无需构建，用浏览器直接打开。
 - **Windows 桌面版**：`desktop/` 目录，Electron 打包，Windows 11 外观，另有工程文件、WAV 导出、双击打开 `.vrproj` 等桌面功能。仓库只包含源码，生成 exe 的方法见 [desktop/README.md](desktop/README.md)。
 
-另有一个独立工具 **SVS 成品标注查看器**（`svs-viewer/`）：在浏览器里试听预处理好的人声切片，同时查看字、音素、音符、时长和归属，用于人工检查训练数据的最终标注。启动方法见 [svs-viewer/README.md](svs-viewer/README.md)。
+**[SVS 查看与人工标注](svs-viewer/README.md)** 支持整曲和人声分片。可以对照人声、标注音和 F0 曲线修订歌词、音高与时长，保留一字多音。修订另存为 GT JSON。把文件拖入 Studio 或按 Ctrl+I 导入，确认 BPM 和量化预览后即可继续编曲。
 
 ## 功能
 

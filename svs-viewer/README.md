@@ -1,4 +1,4 @@
-# SVS 成品标注查看器
+# SVS 标注查看与人工修订
 
 在浏览器里打开预处理完成的人声切片，一边试听，一边看这条切片的歌词、音素、音高、时长和音符归属。用于人工检查 SVS 打标流水线的最终标注。
 
@@ -23,7 +23,36 @@ python svs-viewer/server.py --dataset-root /path/to/DATASET_ROOT
 
 **源数据只读**：服务只用只读方式打开数据根目录下的文件，只返回 `.flac/.wav/.json/.TextGrid` 等标注相关文件，不接受数据根目录之外的路径；如果 `<PROJECT_ROOT>/runtime/` 落在数据根目录里面，服务拒绝启动。
 
-### 没有真实数据时先试用
+## 人工标注
+
+默认只开启查看器。要编辑，启动时同时给出原曲目录和独立的 GT 输出目录。下面两个示例分别启动一个服务，按数据格式选择其一。
+
+```bash
+# 整曲模式
+python svs-viewer/server.py --dataset-root /data/batch --music /data/music --output /data/gt
+
+# 分片模式
+python svs-viewer/server.py --dataset-root /data/batch --music /data/music --output /data/gt --qq-music
+```
+
+打开 [人工标注](http://127.0.0.1:8765/label)，或在[查看器](http://127.0.0.1:8765/)点「人工标注」。服务没有用户认证，建议保持默认的回环地址，远程使用 SSH 转发。连接到编辑服务的人都能保存修订。输出目录与原曲、数据集目录要相互独立。不同批次请指定不同的输出目录。
+
+| 模式 | 原曲目录 | 数据集中的预标注 | 保存位置（相对输出目录） |
+|---|---|---|---|
+| 整曲 | <code>&lt;song&gt;.mp3</code> | 根目录的 annotations.json | <code>&lt;song&gt;.json</code> |
+| 分片 | <code>&lt;song&gt;.wav</code> 或 <code>&lt;song&gt;_&lt;id&gt;.wav</code> | <code>&lt;song&gt;/annotations.json</code> | <code>&lt;song&gt;/&lt;stem&gt;.json</code> |
+
+每首歌的目录都需要 metadata.json 和对应人声 FLAC。汇总文件是 JSON 数组，每条记录含 item_name（如 demo#0_vocal）、word、word_dur、pitch、pitch_dur，可选 pitch2word。时长单位为秒。切片名形如 0_vocal 或 0_vocal_noreverb，数字是 metadata.json 中 lyric 数组的下标。lyric 中的 start、duration 单位为毫秒。可选的 bpm 用于显示速度和换算时值。
+
+整曲模式按原曲时间放置人声和标注，可切换原曲或分离人声。分片模式从 0 秒开始编辑，source_start 保留原曲起点（秒）。打开时优先读取已保存的 GT。分片没有 GT 时，会先查找同名整曲 GT 并截取对应区间，再回退到预标注。分片修订不会自动回写整曲。
+
+- 点字或音符循环试听，点左侧琴键听标准音。V / N / B 切换人声、标注音和叠加。上下拖动音符调音高，拖两端调起止时间。选中后可在下方输入歌词、音名、MIDI 或时间，点「应用修改」。
+- Ctrl+A 全选音符，↑ / ↓ 按半音移调。Ctrl+Z / Y 撤销或重做。选中一字多音中的一个音符可单独修改或删除。把字改成 SP / AP 会移除该字的音符。
+- 整曲模式的「独立音符轨」可分别增删字和音符、拆音、标记检查过的区间，使用同一个 GT 文件。
+- 点「保存 GT」写入修订。每 15 秒及切换条目时自动保存已应用的修改。多个窗口同时编辑时，较旧版本会收到冲突提示。此时可先导出当前乐谱，再重载核对。建议同一输出目录只运行一个服务进程。
+- GT 的 words 和 notes 是独立时间区间（秒）。保存会更新 pitch2word 和 word_notes。Studio 能直接导入 GT，也可以点「导出到 Studio」下载仅含乐谱的 JSON，拖进 Studio 或用 Ctrl+I 打开。导入会按 BPM 和所选网格量化，原始 GT 保留精确时间。
+
+## 没有真实数据时先试用
 
 ```bash
 python svs-viewer/make_sample_dataset.py          # 生成到 svs-viewer/runtime/sample_dataset

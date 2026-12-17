@@ -1,0 +1,24 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>整曲独立音符轨</title>
+<style>
+:root{color-scheme:dark;font:15px "Inter","Microsoft YaHei",sans-serif;background:#131922;color:#e5edf8}body{max-width:1480px;margin:32px auto;padding:0 20px}header,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}h1{font-size:25px;margin:0 20px 0 0}button,input,select{background:#202c3b;color:inherit;border:1px solid #425269;border-radius:6px;padding:7px;font:inherit}button{cursor:pointer}button:hover{border-color:#91c7ff}button.primary{background:#3469a0}audio{width:min(100%,650px);height:34px}canvas{display:block;width:100%;height:510px;background:#18212e;border-radius:9px;touch-action:none}#scroll{width:100%;box-sizing:border-box}section{background:#1b2533;border-radius:8px;padding:14px;margin-top:12px}label input[type=number]{width:86px}#status{color:#b3cceb}small{color:#adc0d8}#notes{white-space:pre-wrap}
+
+body{max-width:none;margin:0;padding:0}header{padding:16px 22px;margin:0;background:#192330;border-bottom:1px solid #354357}
+.workspace{display:grid;grid-template-columns:255px minmax(0,1fr);min-height:calc(100vh - 68px)}
+aside{background:#17202c;border-right:1px solid #354357;padding:16px;max-height:calc(100vh - 68px);overflow:auto}
+aside h2{font-size:14px;margin:0 0 10px;color:#acc1d7}aside input,aside select{box-sizing:border-box;width:100%;margin-bottom:10px}aside select{font:12px monospace}aside option{padding:6px}
+main{padding:18px;min-width:0}.transport{padding:12px;background:#1b2533;border-radius:8px}.inspect h2{font-size:15px;margin:0 0 12px}
+#clipList{display:grid;gap:5px}#clipList button{text-align:left;font-size:12px;font-variant-numeric:tabular-nums}
+@media(max-width:850px){.workspace{grid-template-columns:1fr}aside{max-height:210px;border-right:0;border-bottom:1px solid #354357}#clipList{display:flex;flex-wrap:wrap}}
+</style>
+<header><a href="/label">返回标注</a><h1>整曲独立音符轨</h1><button id="save" class="primary">保存 GT</button><span id="status" role="status"></span></header>
+<div class="workspace">
+<aside><h2>歌曲</h2><input type="search" id="songFilter" placeholder="筛选歌曲 ID" aria-label="筛选歌曲 ID"><select id="songs" size="10" aria-label="歌曲"></select>
+<h2>切片 · 原曲时间</h2><div id="clipList"></div></aside>
+<main><div class="bar transport"><audio id="music" controls preload="metadata"></audio><button id="play">播放 / 暂停</button><label>听法 <select id="listenMode"><option value="vocal">人声</option><option value="tone">标注音高</option><option value="both">人声＋标注音高</option></select></label><button id="stopPreview">停止试听</button><button id="loop">循环选中区间</button><button id="vocal">试听所在分离人声</button><audio id="stem" hidden controls></audio></div>
+<div class="bar"><button id="follow">定位播放头</button><label>窗口 <select id="zoom"><option>5</option><option selected>12</option><option>30</option><option>60</option><option>120</option></select> 秒</label><button id="undo">撤销</button><button id="redo">重做</button><button id="addWord">新增字</button><button id="addNote">新增音符</button><button id="splitNote">在播放头拆分音符</button><button id="review">确认选中区间</button></div>
+<canvas tabindex="0" id="timeline" aria-label="原曲波形、切片和带歌词的 MIDI 音符"></canvas><input id="scroll" aria-label="时间轴位置" type="range" min="0" value="0" step=".05">
+<small>点击波形定位，点击左侧音键试听，单击音符循环试听。选中音符后，↑ / ↓ 升降半音，Enter 试听。拖动音符两端调整起止。</small>
+<div id="noteHover" style="min-height:1.3em;color:#b4d7e4"></div>
+<section class="inspect"><h2>标注详情</h2><select id="editWord" aria-label="编辑附近歌词"><option value="">编辑附近歌词…</option></select><div class="bar" id="editor" hidden><label id="valueLabel">标签 <input id="value"></label><label>起点 <input id="start" type="number" step=".01"></label><label>终点 <input id="end" type="number" step=".01"></label><button id="apply">应用</button><button id="remove">删除</button><button id="playNote" hidden>试听原曲音符</button><button id="toneNote" hidden>试听 MIDI 音高</button></div><div id="notes">选择字或音符。</div></section>
+</main></div><script src="/legacy.js"></script></html>
