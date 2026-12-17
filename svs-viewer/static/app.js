@@ -17,7 +17,9 @@ const S = {
 };
 
 /* ============================================================ data loading */
+const editingLabels = location.pathname.replace(/\/$/, '') === '/label';
 async function api(path) {
+  if (editingLabels && path !== '/api/config') path = '/label' + path;
   const r = await fetch(path);
   const t = await r.text();
   let j; try { j = JSON.parse(t); } catch { throw new Error(`${r.status} ${t.slice(0, 200)}`); }
@@ -28,6 +30,7 @@ async function api(path) {
 async function init() {
   try {
     const c = await api('/api/config');
+    if (c.label_mode) configureEditor(c.label_mode);
     $('#rootInfo').textContent = 'DATASET_ROOT = ' + c.dataset_root;
     $('#rootInfo').title = `DATASET_ROOT = ${c.dataset_root}\nPROJECT_ROOT = ${c.project_root}`;
   } catch (e) { $('#rootInfo').textContent = '无法连接服务：' + e.message; }
@@ -39,13 +42,13 @@ async function init() {
 /* ---- song list: one page of song IDs at a time; a song's slices are fetched when it is opened */
 const PAGE = 200;
 S.page = { ids: [], total: 0, matched: 0, q: '' };
-S.songCache = {};      // id -> {id, slices, other_files}
-S.songLoading = {};
+S.songCache = Object.create(null);      // id -> {id, slices, other_files}
+S.songLoading = Object.create(null);
 async function loadSongs(refresh, append) {
   const q = $('#search').value.trim();
   const off = append ? S.page.ids.length : 0;
   const j = await api(`/api/songs?offset=${off}&limit=${PAGE}&q=${encodeURIComponent(q)}${refresh ? '&refresh=1' : ''}`);
-  if (refresh) S.songCache = {};
+  if (refresh) S.songCache = Object.create(null);
   S.page = { ids: append ? S.page.ids.concat(j.songs) : j.songs, total: j.total, matched: j.matched, q };
   renderSongs(); markCurrent();
 }
@@ -84,7 +87,7 @@ const ICON = {
 };
 function sliceRow(id, sl) {
   const on = S.cur && S.cur.song === id && S.cur.stem === sl.stem;
-  const fl = [!sl.audio && 'noaudio', !sl.json && 'nojson', !sl.textgrid && 'notg', FLAG[sl.summary] && sl.summary].filter(Boolean);
+  const fl = editingLabels ? [] : [!sl.audio && 'noaudio', !sl.json && 'nojson', !sl.textgrid && 'notg', FLAG[sl.summary] && sl.summary].filter(Boolean);
   return `<div class="slice${on ? ' on' : ''}" role="treeitem" tabindex="-1" data-song="${esc(id)}" data-stem="${esc(sl.stem)}" title="${esc(id + ' / ' + sl.stem)}">` +
     `${ICON.wave}<span class="stem">${esc(sl.stem)}</span><span class="flags">` +
     fl.map(k => `<span class="flag ${FLAG[k][1]}" title="${esc(FLAG[k][2])}">${FLAG[k][0]}</span>`).join('') + '</span></div>';
@@ -135,7 +138,13 @@ async function stepSlice(d) {
 
 let loadSeq = 0;
 async function openSlice(song, stem) {
+  if (editingLabels && (gtDirty || gtSaving) && !(await gtSave())) {
+    history.replaceState(null, '', '#/' + encodeURIComponent(S.cur.song) + '/' + encodeURIComponent(S.cur.stem));
+    return;
+  }
   const seq = ++loadSeq;
+  $('#gtSaveStatus').textContent = '';
+  $('#gtEdit').hidden = true;
   $('#liveStatus').textContent = '';
   P.stop(); P.unload();
   S.cur = { song, stem }; S.sel = null; S.f0 = null; S.info = null;
@@ -149,14 +158,24 @@ async function openSlice(song, stem) {
   catch (e) { if (seq === loadSeq) $('#notices').innerHTML = `<div class="notice err">读取失败：${esc(e.message)}</div>`; return; }
   if (seq !== loadSeq) return;
   S.info = info;
-  setSummary(info.summary);
+  if (info.gt) {
+    prepareLabels(info);
+  } else {
+    const link = $('#modeLink');
+    if (!link.hidden) {
+      const target = link.dataset.mode === 'clip' ? stem : '整曲';
+      link.href = '/label#/' + encodeURIComponent(song) + '/' + encodeURIComponent(target);
+    }
+    setSummary(info.summary);
+  }
   build(); fit(); renderAll();
-  if (info.summary.pending) pollSummary(seq);
+  if (info.summary?.pending) pollSummary(seq);
   if (info.files.audio) {
     info.audioLoading = true;
+    const sourceVersion = audioSwitch;
     try {
       const audio = await P.readAudio(info);
-      if (seq !== loadSeq) { if (audio.url) URL.revokeObjectURL(audio.url); return; }
+      if (seq !== loadSeq || sourceVersion !== audioSwitch) { if (audio.url) URL.revokeObjectURL(audio.url); return; }
       P.installAudio(audio);
     }
     catch (e) { if (seq === loadSeq) addNotice('err', '音频加载失败：' + e.message); return; }
@@ -169,7 +188,7 @@ async function openSlice(song, stem) {
 // Poll only the visible slice. Stage new files before replacing the displayed snapshot.
 let checkingSlice = false;
 async function checkSlice() {
-  if (document.hidden || checkingSlice || S.info?.audioLoading || !S.info?.revision) return;
+  if (editingLabels || document.hidden || checkingSlice || S.info?.audioLoading || !S.info?.revision) return;
   const current = S.info, seq = loadSeq;
   const query = new URLSearchParams(S.cur).toString();
   const status = $('#liveStatus');
@@ -257,7 +276,9 @@ function arr(o, k) { return Array.isArray(o?.[k]) ? o[k] : null; }
 function build() {
   const info = S.info, d = S.src === 'summary' ? info.summary.entry : info.json;
   const L = { word: [], ph: [], pitch: [], note: [], tg: [], warn: [], sums: {} };
-  if (d && typeof d === 'object') {
+  if (info.gt) {
+    buildLabels(info.gt, L);
+  } else if (d && typeof d === 'object') {
     const W = arr(d, 'word') || [], WD = arr(d, 'word_dur') || [];
     const seq = (labels, durs, owners, key, ownerKey) => {
       if (labels.length !== durs.length) L.warn.push(`${key}（${labels.length} 个）与 ${key}_dur（${durs.length} 个）数量不同，按较短的一方画时间轴`);
@@ -318,6 +339,10 @@ function renderAll() { renderHead(); renderTimeline(); renderTable(); renderInsp
 
 function renderHead() {
   const info = S.info, L = S.L, f = info.files;
+  if (info.gt) {
+    renderLabelHeader(info, L);
+    return;
+  }
   $('#sliceFiles').innerHTML = [['音频', f.audio], ['JSON', f.json], ['TextGrid', f.textgrid]]
     .map(([k, v]) => `<span class="chip${v ? '' : ' miss'}" title="${esc(v || '没有这个文件')}">${k}${v ? ' · ' + esc(v.split('.').pop()) : ' 缺失'}</span>`).join('') +
     summaryChip(info.summary);
@@ -392,7 +417,8 @@ function renderTimeline() {
     for (let m = R.lo; m <= R.hi; m++) {
       const c = m % 12 === 0;
       bg += `<div class="row${c ? ' c' : ''}" style="top:${yOf(m, R) + R.rowH / 2}px"></div>`;
-      if (m % 12 === 0 || m % 12 === 7 || m === R.lo || m === R.hi) labs += `<span class="pl" style="top:${yOf(m, R) + R.rowH / 2}px">${pname(m)}</span>`;
+      const dark = [1,3,6,8,10].includes(m % 12);
+      labs += `<button type="button" data-piano-midi="${m}" class="piano-key ${dark ? 'black' : 'white'}" style="top:${yOf(m,R)}px;height:${R.rowH}px" title="${pname(m)} / MIDI ${m}">${pname(m)}</button>`;
     }
     if (R.hasZero) { bg += `<div class="zerobg" style="top:${R.zeroY - 3}px;height:${R.rowH + 6}px"></div>`; labs += `<span class="pl" style="top:${R.zeroY + R.rowH / 2}px" title="音高为 0 或不是数字">0</span>`; }
     const pb = blocks('pitch', L.pitch, p => {
@@ -401,15 +427,16 @@ function renderTimeline() {
       const name = ok ? pname(p.m) : String(p.raw);
       return {
         cls: blkClass(w) + (ok ? '' : ' zero'), style: `--h:${hueOf(p.ownerOk ? p.owner : 0)};top:${top}px;height:${R.rowH}px;`,
-        html: `<b>${esc(name)}</b><span>${ok ? esc(p.raw) : ''}</span><span class="own">→${esc(w ? w.label : '?')}</span>`,
+        html: editingLabels ? `<b>${esc(p.lyrics)}</b><i class="note-grip" data-edge="start" title="拖动修改起点"></i><i class="note-grip" data-edge="end" title="拖动修改终点"></i>` :
+          `<b>${esc(name)}</b><span>${ok ? esc(p.raw) : ''}</span><span class="own">→${esc(w ? w.label : '?')}</span>`,
       };
     });
     h += lane('pitch', R.H, '音符', 'pitch', bg + pb + '<svg class="f0" id="f0svg"></svg>' + beyond(L.sums.pitch), labs);
     S.R = R;
-    if (L.pitch.some(p => p.noteLab !== undefined)) {
+    if (editingLabels || L.pitch.some(p => p.noteLab !== undefined)) {
       h += lane('note', 30, '时值', 'note', blocks('pitch', L.pitch, p => ({
         cls: blkClass(wordOf(p)), style: `--h:${hueOf(p.ownerOk ? p.owner : 0)}`,
-        html: esc(String(p.noteLab ?? '').replace(/^<NOTE_|>$/g, '').replace('DOT_', '附点')),
+        html: editingLabels ? esc(rhythmLabel(p.dur)) : esc(String(p.noteLab ?? '').replace(/^<NOTE_|>$/g, '').replace('DOT_', '附点')),
       })).replace(/data-l="pitch"/g, 'data-l="pitch" data-note="1"'));
     }
   }
@@ -497,15 +524,21 @@ function itemDesc(l, it) {
 }
 
 function renderInspector() {
+  if (editingLabels) gtRenderEditor();
   const el = $('#inspector');
   $('#btnPlaySel').disabled = !S.sel;
   $('#selInfo').textContent = S.sel ? (() => { const sp = selSpan(); return `选区 ${fmt(sp.start)}–${fmt(sp.end)} s`; })() : '';
   if (!S.sel) {
+    if (editingLabels) {
+      el.textContent = '单击字或音符循环试听。上下拖动音符改变音高，拖动两端改变时间。选中后可在这里修改歌词和时值。';
+      return;
+    }
     el.innerHTML = `<h4>未选中</h4><div class="muted small">单击时间轴上的字、音素、音符或 TextGrid 区间，选中并试听那一段；也可以点下方表格。<br><br>颜色和“→字”表示 <code>ph2word</code> / <code>pitch2word</code> 的归属；斜纹是超出该层合计时长的部分。</div>`;
     return;
   }
   const kv = rows => `<div class="kv">${rows.map(([k, v]) => `<div>${k}</div><div>${v}</div>`).join('')}</div>`;
   let h, l, it;
+  if (editingLabels && gtItem()) { el.replaceChildren(); return; }
   if (isSingle(S.sel)) {
     l = S.sel.l; it = items(l)[S.sel.i];
     h = `<h4>${esc(layerName(l))} #${it.i}：${esc(it.label)}</h4>` + kv(itemDesc(l, it));
@@ -698,6 +731,7 @@ const P = {
     return this.ctx;
   },
   async readAudio(info) {
+    if (info.gt) return readLabelAudio(info);
     const url = '/data/' + info.files.audio.split('/').map(encodeURIComponent).join('/')
       + '?v=' + encodeURIComponent(info.revision.audio);
     const r = await fetch(url, { cache: 'no-store' });
@@ -943,6 +977,7 @@ document.addEventListener('mousemove', e => {
   tip.style.top = (e.clientY + 18 + h > innerHeight ? e.clientY - h - 10 : e.clientY + 18) + 'px';
 });
 document.addEventListener('click', e => {
+  if (e.target.closest('.note-grip')) return;
   const sl = e.target.closest('.slice[data-stem]');
   if (sl) { if (innerWidth < 900) document.body.classList.add('noside'); return go(sl.dataset.song, sl.dataset.stem); }
   const sn = e.target.closest('.sname');
@@ -1025,7 +1060,16 @@ $('#scroller').addEventListener('wheel', e => {
 }, { passive: false });
 window.addEventListener('resize', () => drawWave());
 document.addEventListener('keydown', e => {
-  if (e.target.matches('input[type=search], select') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest('input,select,textarea,[contenteditable=true]')) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a'
+      && $('#help').hidden && S.L && S.info?.gt?.notes.length) {
+    e.preventDefault();
+    S.sel = {l:'pitch', i:0, j:S.info.gt.notes.length - 1};
+    drawSel();
+    renderInspector();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (!$('#help').hidden) { if (e.key === 'Escape' || e.key === '?') $('#help').hidden = true; return; }
   const k = e.key;
   if (k === '?') { $('#help').hidden = false; return; }
@@ -1036,8 +1080,28 @@ document.addEventListener('keydown', e => {
   else if (k === 'Enter') { e.preventDefault(); playSel(); }
   else if (k === 'ArrowLeft') { e.preventDefault(); moveSel(-1); }
   else if (k === 'ArrowRight') { e.preventDefault(); moveSel(1); }
-  else if (k === 'ArrowUp') { e.preventDefault(); switchLayer(-1); }
-  else if (k === 'ArrowDown') { e.preventDefault(); switchLayer(1); }
+  else if ((k === 'ArrowUp' || k === 'ArrowDown')) {
+    const delta = k === 'ArrowUp' ? 1 : -1;
+    const selection = S.sel;
+    e.preventDefault();
+    if (selection?.l !== 'pitch' || !S.info?.gt) {
+      switchLayer(-delta);
+      return;
+    }
+    const end = selection.j ?? selection.i;
+    const notes = S.info.gt.notes
+      .slice(Math.min(selection.i,end), Math.max(selection.i,end)+1)
+      .filter(note => note.pitch > 0);
+    if (!notes.length) return;
+    if (notes.some(note => note.pitch + delta < 1 || note.pitch + delta > 127)) {
+      $('#liveStatus').textContent = '选区已达到 MIDI 音高边界';
+      return;
+    }
+    P.stop();
+    gtCheckpoint();
+    for (const note of notes) note.pitch += delta;
+    gtChanged();
+  }
   else if (k === 'v' || k === 'V') setMode('vocal');
   else if (k === 'n' || k === 'N') setMode('tone');
   else if (k === 'b' || k === 'B') setMode('both');
@@ -1050,4 +1114,3 @@ document.addEventListener('keydown', e => {
 setInterval(() => { $('#tDur').textContent = fmt(P.duration || S.dur); }, 300);
 if (innerWidth < 900) document.body.classList.add('noside');
 requestAnimationFrame(tick);
-init();

@@ -33,6 +33,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
+from labels import WHOLE, Conflict, LabelProject, beneath, read
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
 AUDIO_EXT = (".flac", ".wav", ".mp3", ".ogg", ".m4a")
@@ -403,15 +405,38 @@ class Dataset:
     """Read-only view of DATASET_ROOT: songs are its sub-folders, listed lazily."""
 
     def __init__(self, root, cache_dir):
-        self.root = os.path.abspath(root)
+        self.root = os.path.realpath(root)
         self.lock = threading.Lock()
         self._ids = None
         self._slices = {}
+        self._label_index = {}
+        self._label_stamp = None
         self.summary = SummaryIndex(os.path.join(self.root, SUMMARY_NAME), cache_dir)
+
+    def label_rows(self, song):
+        # Group byte ranges by song once, even for batches with hundreds of MB of labels.
+        with open(self.path(SUMMARY_NAME), "rb") as stream:
+            st = os.fstat(stream.fileno())
+            stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
+            with self.lock:
+                if stamp != self._label_stamp:
+                    index = {}
+                    for _, row, offset, length in iter_summary(stream, st.st_size):
+                        key, sep, _ = row["item_name"].partition("#")
+                        if not sep:
+                            key = wav_key(row["wav_fn"])[0]
+                        index.setdefault(key, []).append((offset, length))
+                    self._label_index, self._label_stamp = index, stamp
+                ranges = self._label_index.get(song, [])
+            rows = []
+            for offset, length in ranges:
+                stream.seek(offset)
+                rows.append(json.loads(stream.read(length)))
+            return rows
 
     def path(self, rel):
         rel = norm_rel(unquote(rel))
-        full = os.path.normpath(os.path.join(self.root, rel))
+        full = os.path.realpath(os.path.join(self.root, rel))
         if full != self.root and not full.startswith(self.root + os.sep):
             raise PermissionError("outside dataset root")
         return full
@@ -531,6 +556,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "svs-viewer/2.0"
     ds: Dataset = None
     project_root = None
+    labels = None
 
     def log_message(self, fmt, *args):
         log.info("%s %s", self.address_string(), fmt % args)
@@ -544,13 +570,91 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    @property
+    def label_mode(self):
+        return ("clip" if self.labels.qq else "song") if self.labels else None
+
+    def label_rows(self, song):
+        if self.labels.qq:
+            return read(beneath(self.labels.root, song, SUMMARY_NAME))
+        return self.ds.label_rows(song)
+
+    def label_get(self, path, query):
+        project = self.labels
+        if path in ("/label", "/label/"):
+            return self.send_file(os.path.join(STATIC, "index.html"))
+        if path == "/label/legacy" and not project.qq:
+            return self.send_file(os.path.join(STATIC, "legacy.html"))
+        if path == "/label/api/songs":
+            if query.get("refresh") == "1":
+                project.refresh()
+            ids = list(project.songs)
+            term = query.get("q", "").casefold()
+            hits = [s for s in ids if term in s.casefold()]
+            offset = max(0, int(query.get("offset", 0)))
+            limit = max(1, min(1000, int(query.get("limit", 200))))
+            return self.send_json(dict(total=len(ids), matched=len(hits), songs=hits[offset:offset + limit]))
+        if path == "/label/api/step":
+            target = project.step(query.get("song", ""), query.get("stem", ""),
+                                  -1 if query.get("d") == "-1" else 1)
+            return self.send_json({"to": target})
+        if path.startswith("/label/music/"):
+            key = unquote(path[len("/label/music/"):])
+            if key not in project.songs:
+                return self.send_error(404)
+            return self.send_file(str(project.songs[key]))
+        song = query.get("song", query.get("id"))
+        if song not in project.songs:
+            return self.send_error(404)
+        if path == "/label/api/song":
+            slices = [dict(stem=k, audio=True, json=True) for k in project.clips(song)]
+            return self.send_json(dict(id=song, slices=slices, other_files=[]))
+        if path != "/label/api/slice":
+            return self.send_error(404)
+        stem = query.get("stem") if project.qq else WHOLE
+        if project.qq and stem in (None, "", WHOLE):
+            stem = next(iter(project.clips(song)), None)
+        gt, bpm = project.load(song, stem, lambda: self.label_rows(song))
+        audio = (beneath(project.root, song, stem + ".flac") if project.qq else project.songs[song])
+        return self.send_json(dict(gt=gt, qq_music=project.qq, qq_slice=project.qq,
+                                   json=dict(item_name=stem if project.qq else song),
+                                   files=dict(audio=audio.name, json="GT" if gt["_revision"] != "new" else "预标注"),
+                                   revision=dict(audio=str(audio.stat().st_mtime_ns)),
+                                   song_bpm=dict(value=bpm, source="metadata.json") if bpm else None))
+
+    def do_PUT(self):
+        if not self.labels or urlparse(self.path).path != "/label/api/slice":
+            return self.send_error(404)
+        if self.headers.get_content_type() != "application/json":
+            return self.send_error(415)
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+            if not 0 < size <= 10_000_000:
+                return self.send_error(413)
+            q = parse_qs(urlparse(self.path).query)
+            song = q["song"][0]
+            stem = q["stem"][0] if self.labels.qq else WHOLE
+            doc = json.loads(self.rfile.read(size))
+            revision = self.labels.save(song, stem, doc, lambda: self.label_rows(song))
+            self.send_json(dict(saved=True, revision=revision))
+        except Conflict as e:
+            self.send_json({"error": str(e)}, 409)
+        except (KeyError, ValueError, IndexError, TypeError, OverflowError) as e:
+            self.send_json({"error": str(e)}, 400)
+        except OSError as e:
+            self.send_json({"error": errstr(e)}, 404 if isinstance(e, FileNotFoundError) else 500)
+
     def do_GET(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         try:
+            if u.path == "/label" or u.path.startswith("/label/"):
+                if not self.labels:
+                    return self.send_error(404)
+                return self.label_get(u.path, q)
             if u.path == "/api/config":
                 return self.send_json({"dataset_root": self.ds.root, "project_root": self.project_root,
-                                       "summary": self.ds.summary.status()})
+                                       "summary": self.ds.summary.status(), "label_mode": self.label_mode})
             if u.path == "/api/summary":
                 self.ds.summary.ensure()
                 return self.send_json(self.ds.summary.status())
@@ -579,6 +683,8 @@ class Handler(BaseHTTPRequestHandler):
             if not full.startswith(STATIC + os.sep):
                 return self.send_error(404)
             return self.send_file(full)
+        except (ValueError, KeyError, IndexError, TypeError) as e:
+            return self.send_json({"error": str(e)}, 400)
         except PermissionError:
             return self.send_error(403)
         except (FileNotFoundError, NotADirectoryError):
@@ -658,11 +764,16 @@ class Handler(BaseHTTPRequestHandler):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dataset-root", default=os.environ.get("SVS_DATASET_ROOT"))
+    ap.add_argument("--dataset-root", "--dataset", default=os.environ.get("SVS_DATASET_ROOT"))
     ap.add_argument("--project-root", default=os.environ.get("SVS_PROJECT_ROOT", HERE))
     ap.add_argument("--host", default=os.environ.get("SVS_HOST", "127.0.0.1"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("SVS_PORT", "8765")))
+    ap.add_argument("--music", help="原曲所在目录，配合 --output 开启人工标注")
+    ap.add_argument("--output", help="独立的人工修订目录")
+    ap.add_argument("--qq-music", action="store_true", help="按歌曲读取汇总，编辑单条人声切片")
     a = ap.parse_args(argv)
+    if bool(a.music) != bool(a.output) or (a.qq_music and not a.music):
+        ap.error("人工标注需要同时指定 --music 和 --output")
     if not a.dataset_root:
         ap.error("请用 --dataset-root 或环境变量 SVS_DATASET_ROOT 指定数据根目录")
     root = os.path.abspath(a.dataset_root)
@@ -680,6 +791,10 @@ def main(argv=None):
                   logging.StreamHandler(sys.stderr)])
     Handler.ds = Dataset(root, os.path.join(runtime, "cache"))
     Handler.project_root = project
+    try:
+        Handler.labels = LabelProject(root, a.music, a.output, a.qq_music) if a.music else None
+    except (ValueError, OSError) as e:
+        ap.error(str(e))
     t0 = time.time()
     n = len(Handler.ds.song_ids())
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
@@ -687,6 +802,9 @@ def main(argv=None):
     print(f"数据根目录  {root}  ({n} 个歌曲目录, 列出用时 {time.time() - t0:.1f}s)")
     print(f"运行文件    {runtime}")
     print(f"打开        http://{host}:{a.port}/")
+    if Handler.labels:
+        print(f"人工标注    http://{host}:{a.port}/label")
+        print(f"修订目录    {Handler.labels.output}")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
